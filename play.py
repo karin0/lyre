@@ -29,11 +29,12 @@ SCROLL_SCAN = 0x46
 KEYEVENTF_KEYUP = 0x2
 
 
-def parse_chart(text: str) -> tuple[Note, ...]:
+def parse_chart(text: str, speed: float = 1) -> tuple[Note, ...]:
     '''Time the notes of a chart written by lyre.py from its header tempo and tempo markers.
 
-    Each beat is split evenly among its slots. A lowercase key releases the key pressed
-    before it, and a key pressed with no release before its next press is a tap.
+    Every tempo is multiplied by `speed`, and each beat is split evenly among its slots. A
+    lowercase key releases the key pressed before it, and a key pressed with no release before
+    its next press is a tap.
     '''
     header = HEADER.search(text)
     if header is None:
@@ -58,7 +59,7 @@ def parse_chart(text: str) -> tuple[Note, ...]:
                     notes[i] = (notes[i][0], now, key.upper())
                 else:
                     raise ValueError(f'{key.upper()} released without a press')
-            now += 60 / bpm * quarters_per_beat / slots
+            now += 60 / (bpm * speed) * quarters_per_beat / slots
     return tuple(notes)
 
 
@@ -177,15 +178,25 @@ def step(notes: tuple[Note, ...]) -> None:
     perform(notes, wait)
 
 
+def positive(value: str) -> float:
+    if (number := float(value)) <= 0:
+        raise argparse.ArgumentTypeError(f'{value} is not positive')
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('chart', type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         '-k', '--step', action='store_true', help='press on each K, comma or space; ` quits'
+    )
+    mode.add_argument(
+        '-s', '--speed', type=positive, default=1, help='multiply the tempo, such as 0.8 or 1.25'
     )
     args = parser.parse_args()
     chart: Path = args.chart
-    notes = parse_chart(chart.read_text(encoding='utf-8'))
+    notes = parse_chart(chart.read_text(encoding='utf-8'), args.speed)
     if args.step:
         step(notes)
     else:

@@ -1,3 +1,5 @@
+import argparse
+
 from pathlib import Path
 
 import pytest
@@ -48,6 +50,17 @@ def test_chart_holds_and_tempo_changes_survive_rendering():
         (0.5, 0.5, 'Q'),
         (1, 1.125, 'D'),
     )
+
+
+def test_speed_multiplies_every_tempo():
+    text = '120 BPM, 4/4, transposed +0 semitones.\n```\nA/<240>B/C/\n```\n'
+    check(play.parse_chart(text, 2), ((0, 'A'), (0.25, 'B'), (0.375, 'C')))
+
+
+def test_speed_must_be_positive():
+    assert play.positive('1.25') == 1.25
+    with pytest.raises(argparse.ArgumentTypeError, match='0 is not positive'):
+        play.positive('0')
 
 
 def test_each_beat_splits_evenly_among_its_slots():
