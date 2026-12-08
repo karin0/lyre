@@ -174,11 +174,11 @@ wheels = [
 
 [[package]]
 name = "types-keyboard"
-version = "0.13.2.20260508"
+version = "0.13.2.20261122"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/2e/1b/349dfe00552b9106ec91a689fb06d0c61795837fa60f1dcc5362069b8ab5/types_keyboard-0.13.2.20260508.tar.gz", hash = "sha256:0a621ef06f4324ed1c23cc90e2500e12d7fc84256d736db9cbf668ba231333b3", size = 11010, upload-time = "2026-05-08T04:47:01.826Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/14/c2f2c91f517817721717e5656322c0acbf8b622b36f246cbc41d1f8f7f36/types_keyboard-0.13.2.20261122.tar.gz", hash = "sha256:28c62958c19773d3f1e033f917bf23145be16c326d517ae6dc94fba5af099801", size = 11198, upload-time = "2026-11-22T09:00:05.58Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/31/508081076a5f0c09e485a4a434d762534313300960b6aaf2d0a43ebbe054/types_keyboard-0.13.2.20260508-py3-none-any.whl", hash = "sha256:cc4a3d29c90a9fc79c3f24047ce422ffbea2d2992d0d932277d4fc0974f34c0a", size = 11849, upload-time = "2026-05-08T04:47:00.79Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/da/2f5d15cb57510d05732004467326c9a6d95e070c6eeb9c4b378e3fb00ed4/types_keyboard-0.13.2.20261122-py3-none-any.whl", hash = "sha256:83f361d19fd382fc11797f9843dacabe31e962e1fe9b97a90350c9c40e25b435", size = 11945, upload-time = "2026-11-22T09:00:04.849Z" },
 ]
 
 [[package]]
