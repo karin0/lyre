@@ -366,17 +366,18 @@ def choose_transposes(
     return tuple((b, k) for b, k in enumerate(path) if not b or k != path[b - 1])
 
 
-def drop_crossings(
+def drop_folds(
     notes: tuple[Note, ...], melody: tuple[Note, ...], lowest: int, beat: int, tolerance: int
 ) -> tuple[Note, ...]:
-    '''Drop the notes that folding would raise above the melody.
+    '''Drop the notes that folding would raise above the melody or onto a sounding key.
 
     At an onset, either the top note or the highest folded note may carry the melody, as a bass
     note under a low melody or a melody note under a chord tone does. The melody usually moves by
     the smaller step, so the raised notes are dropped where the top note lies nearer the previous
     melody note. A `melody` note held for a beat or more carries the melody over the notes struck
     under it while it sounds on for more than `tolerance` ticks, so the notes raised above it are
-    dropped as well.
+    dropped as well. A note folded onto the pitch of a note that sounds on for more than
+    `tolerance` ticks would only strike that key again and blur the rhythm of the held note.
     '''
     tops: dict[int, int] = {}
     for n in melody:
@@ -400,6 +401,14 @@ def drop_crossings(
     for i, n in enumerate(notes):
         above = [m.pitch for m in held if m.tick < n.tick < m.end - tolerance and m.pitch > n.pitch]
         if above and folded[i] > max(fold(max(above), lowest), n.pitch):
+            dropped.add(i)
+    of_pitch: dict[int, list[Note]] = {}
+    for n in notes:
+        of_pitch.setdefault(n.pitch, []).append(n)
+    for i, n in enumerate(notes):
+        if folded[i] != n.pitch and any(
+            m.tick < n.tick < m.end - tolerance for m in of_pitch.get(folded[i], ())
+        ):
             dropped.add(i)
     return tuple(n for i, n in enumerate(notes) if i not in dropped)
 
@@ -483,7 +492,7 @@ def arrange(
         b = bisect.bisect_right(transposes, n.tick // beat, key=lambda t: t[0])
         return replace(n, pitch=n.pitch + transposes[b - 1][1])
 
-    notes = drop_crossings(
+    notes = drop_folds(
         tuple(map(transpose, song.notes)), tuple(map(transpose, line)), lowest, beat, tolerance
     )
     notes = tuple(replace(n, pitch=fold(n.pitch, lowest)) for n in notes)
