@@ -370,21 +370,34 @@ def choose_transposes(
 
 
 def drop_folds(
-    notes: tuple[Note, ...], melody: tuple[Note, ...], lowest: int, beat: int, tolerance: int
+    sources: tuple[Note, ...],
+    melody: tuple[Note, ...],
+    transposes: tuple[tuple[int, int], ...],
+    lowest: int,
+    beat: int,
+    tolerance: int,
 ) -> tuple[Note, ...]:
-    '''Drop the notes that folding would raise above the melody or onto a sounding key.
+    '''Shift `sources` by `transposes`, and drop the notes that folding would raise above the
+    melody or onto a sounding key.
 
     At an onset, either the top note or the highest folded note may carry the melody, as a bass
     note under a low melody or a melody note under a chord tone does. The melody usually moves by
     the smaller step, so the raised notes are dropped where the top note lies nearer the previous
     melody note. A `melody` note held for a beat or more carries the melody over the notes struck
     under it while it sounds on for more than `tolerance` ticks, so the notes raised above it are
-    dropped as well. A note folded onto the pitch of a note that sounds on for more than
-    `tolerance` ticks would only strike that key again and blur the rhythm of the held note.
+    dropped as well, including those struck under it in the source and raised above it by a larger
+    shift. A note folded onto the pitch of a note that sounds on for more than `tolerance` ticks
+    would only strike that key again and blur the rhythm of the held note.
     '''
+
+    def shift(tick: int) -> int:
+        return transposes[bisect.bisect_right(transposes, tick // beat, key=lambda t: t[0]) - 1][1]
+
+    notes = tuple(replace(n, pitch=n.pitch + shift(n.tick)) for n in sources)
     tops: dict[int, int] = {}
     for n in melody:
-        tops[n.tick] = max(tops.get(n.tick, n.pitch), n.pitch)
+        pitch = n.pitch + shift(n.tick)
+        tops[n.tick] = max(tops.get(n.tick, pitch), pitch)
     folded = tuple(fold(n.pitch, lowest) for n in notes)
     struck: dict[int, list[int]] = {}
     for i, n in enumerate(notes):
@@ -401,9 +414,13 @@ def drop_folds(
         else:
             previous = highest
     held = tuple(m for m in melody if m.end - m.tick >= beat)
-    for i, n in enumerate(notes):
-        above = [m.pitch for m in held if m.tick < n.tick < m.end - tolerance and m.pitch > n.pitch]
-        if above and folded[i] > max(fold(max(above), lowest), n.pitch):
+    for i, n in enumerate(sources):
+        above = [m for m in held if m.tick < n.tick < m.end - tolerance and m.pitch > n.pitch]
+        if not above:
+            continue
+        m = max(above, key=lambda m: m.pitch + shift(m.tick))
+        raised = folded[i] > notes[i].pitch or shift(n.tick) > shift(m.tick)
+        if raised and folded[i] > fold(m.pitch + shift(m.tick), lowest):
             dropped.add(i)
     of_pitch: dict[int, list[Note]] = {}
     for n in notes:
@@ -491,13 +508,7 @@ def arrange(
     line = skyline(tuple(n for p in melody for n in p.notes) or song.notes)
     transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves)
 
-    def transpose(n: Note) -> Note:
-        b = bisect.bisect_right(transposes, n.tick // beat, key=lambda t: t[0])
-        return replace(n, pitch=n.pitch + transposes[b - 1][1])
-
-    notes = drop_folds(
-        tuple(map(transpose, song.notes)), tuple(map(transpose, line)), lowest, beat, tolerance
-    )
+    notes = drop_folds(song.notes, line, transposes, lowest, beat, tolerance)
     notes = tuple(replace(n, pitch=fold(n.pitch, lowest)) for n in notes)
     notes = resolve(notes, beat)
     offsets: dict[int, list[int]] = {}  # beat -> offsets in ticks of the onsets and releases

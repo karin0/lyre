@@ -215,7 +215,7 @@ def test_bass_folded_above_a_low_melody_is_dropped():
     # A melody D4 E4 over C3 and A3. On the horn, A3 would fold to A4 above the E4 nearer D4.
     notes = (tap(0, 62), tap(TPB, 48), tap(TPB, 57), tap(TPB, 64))
     assert (
-        lyre.drop_folds(notes, lyre.skyline(notes), lyre.HORN_LOWEST, TPB, TPB // 32)
+        lyre.drop_folds(notes, lyre.skyline(notes), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
         == notes[:2] + notes[3:]
     )
 
@@ -223,14 +223,18 @@ def test_bass_folded_above_a_low_melody_is_dropped():
 def test_melody_folded_above_a_chord_tone_is_kept():
     # A melody E5 A3 over C3 and C4. On the horn, A3 folds to A4 above the C4, and A4 is nearer E5.
     notes = (tap(0, 76), tap(TPB, 48), tap(TPB, 57), tap(TPB, 60))
-    assert lyre.drop_folds(notes, lyre.skyline(notes), lyre.HORN_LOWEST, TPB, TPB // 32) == notes
+    assert (
+        lyre.drop_folds(notes, lyre.skyline(notes), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+        == notes
+    )
 
 
 def test_bass_folded_above_a_held_melody_note_is_dropped():
     # A melody G4 held for a beat over A3. On the horn, A3 would fold to A4 above the G4.
     notes = (Note(0, 67, TPB), tap(TPB // 2, 57))
     assert (
-        lyre.drop_folds(notes, lyre.skyline(notes), lyre.HORN_LOWEST, TPB, TPB // 32) == notes[:1]
+        lyre.drop_folds(notes, lyre.skyline(notes), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+        == notes[:1]
     )
 
 
@@ -240,8 +244,14 @@ def test_bass_folded_above_a_short_or_ending_note_is_kept():
     tolerance = TPB // 32
     short = (Note(0, 67, TPB // 2), tap(TPB // 4, 57))
     ending = (Note(0, 67, TPB), tap(TPB - tolerance, 57))
-    assert lyre.drop_folds(short, lyre.skyline(short), lyre.HORN_LOWEST, TPB, tolerance) == short
-    assert lyre.drop_folds(ending, lyre.skyline(ending), lyre.HORN_LOWEST, TPB, tolerance) == ending
+    assert (
+        lyre.drop_folds(short, lyre.skyline(short), ((0, 0),), lyre.HORN_LOWEST, TPB, tolerance)
+        == short
+    )
+    assert (
+        lyre.drop_folds(ending, lyre.skyline(ending), ((0, 0),), lyre.HORN_LOWEST, TPB, tolerance)
+        == ending
+    )
 
 
 def test_note_folded_onto_a_sounding_key_is_dropped():
@@ -251,8 +261,23 @@ def test_note_folded_onto_a_sounding_key_is_dropped():
     held = Note(0, 57, TPB)
     notes = (held, tap(TPB // 4, 45), tap(TPB - TPB // 64, 45), tap(TPB, 45))
     assert (
-        lyre.drop_folds(notes, lyre.skyline(notes), lyre.LOWEST, TPB, tolerance)
+        lyre.drop_folds(notes, lyre.skyline(notes), ((0, 0),), lyre.LOWEST, TPB, tolerance)
         == notes[:1] + notes[2:]
+    )
+
+
+def test_notes_compare_with_a_held_melody_note_by_their_source_pitches():
+    # A G4 held for two beats, with a shift of +12 from beat 1. The E4 struck under it would rise to
+    # E5 above it. A D3 held under a rest, with -12 from beat 1, has an F3 struck above it, which
+    # falls to F2 and folds to F3 again, above the D3 as in the source.
+    raised = (Note(0, 67, 2 * TPB), tap(TPB, 64))
+    assert lyre.drop_folds(raised, raised[:1], ((0, 0), (1, 12)), lyre.LOWEST, TPB, TPB // 32) == (
+        raised[0],
+    )
+    kept = (Note(0, 50, 2 * TPB), tap(TPB, 53))
+    assert lyre.drop_folds(kept, kept[:1], ((0, 0), (1, -12)), lyre.LOWEST, TPB, TPB // 32) == (
+        kept[0],
+        Note(TPB, 41, TPB + TPB // 4),
     )
 
 
