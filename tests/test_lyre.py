@@ -281,6 +281,17 @@ def test_notes_compare_with_a_held_melody_note_by_their_source_pitches():
     )
 
 
+def test_a_doubled_line_leaving_the_range_keeps_its_lower_octave():
+    # A melody E4 C5 E4 doubled in octaves, whose C6 leaves the lyre, then C3 and C4 struck where
+    # the melody rests. Folding C6 alone would leave E5 E4 on top of the doubled line.
+    line = (tap(0, 64), tap(0, 76), tap(TPB // 2, 72), tap(TPB // 2, 84))
+    line += (tap(TPB, 64), tap(TPB, 76))
+    rest = (tap(3 * TPB // 2, 48), tap(3 * TPB // 2, 60))
+    notes = line + rest
+    kept = lyre.drop_doublings(notes, lyre.skyline(notes), lyre.LOWEST, TPB)
+    assert kept == (line[0], line[2], line[3], line[4], *rest)
+
+
 def test_horn_keeps_every_key_on_the_upper_rows():
     notes = (tap(0, 43), tap(0, 67), tap(TPB, 50))
     chart = lyre.arrange(song(notes), lowest=lyre.HORN_LOWEST)

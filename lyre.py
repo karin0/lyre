@@ -433,6 +433,48 @@ def drop_folds(
     return tuple(n for i, n in enumerate(notes) if i not in dropped)
 
 
+def drop_doublings(
+    notes: tuple[Note, ...], melody: tuple[Note, ...], lowest: int, beat: int
+) -> tuple[Note, ...]:
+    '''Keep only the lower octave of a line doubled in octaves where its upper octave leaves the
+    range.
+
+    Folding only the notes above the range breaks the doubled line, since the notes between its
+    two octaves then top some onsets and not others. An onset doubles the line when its top note
+    lies in the top octave of the range or above it, the note an octave below is struck with it,
+    and the onset is in `melody` or its top note leaves the range. Doubled onsets less than a beat
+    apart form a phrase, and a phrase whose top notes leave the range anywhere drops the notes
+    that would fold above its lower octave. A lower top note rules out the octaves of an
+    accompaniment under a resting melody.
+    '''
+    melodic = {n.tick for n in melody}
+    struck: dict[int, list[int]] = {}
+    for i, n in enumerate(notes):
+        struck.setdefault(n.tick, []).append(i)
+    phrases: list[list[tuple[int, int]]] = []  # Per phrase, the tick and top note of each onset.
+    for tick in sorted(struck):
+        pitches = {notes[i].pitch for i in struck[tick]}
+        top = max(pitches)
+        if (
+            HIGHEST - 12 < top <= HIGHEST + 12
+            and top - 12 in pitches
+            and (tick in melodic or top > HIGHEST)
+        ):
+            if phrases and tick - phrases[-1][-1][0] < beat:
+                phrases[-1].append((tick, top))
+            else:
+                phrases.append([(tick, top)])
+    dropped = {
+        i
+        for phrase in phrases
+        if any(top > HIGHEST for _, top in phrase)
+        for tick, top in phrase
+        for i in struck[tick]
+        if fold(notes[i].pitch, lowest) > top - 12
+    }
+    return tuple(n for i, n in enumerate(notes) if i not in dropped)
+
+
 def roughness(a: int, b: int) -> float:
     ic = abs(a - b) % 12
     return ROUGHNESS[min(ic, 12 - ic)]
@@ -509,6 +551,7 @@ def arrange(
     transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves)
 
     notes = drop_folds(song.notes, line, transposes, lowest, beat, tolerance)
+    notes = drop_doublings(notes, line, lowest, beat)
     notes = tuple(replace(n, pitch=fold(n.pitch, lowest)) for n in notes)
     notes = resolve(notes, beat)
     offsets: dict[int, list[int]] = {}  # beat -> offsets in ticks of the onsets and releases
