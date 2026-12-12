@@ -194,6 +194,18 @@ def test_octaves_move_a_passage_across_the_edge_of_the_range():
     assert transposes == ((0, 12), (8, 0))
 
 
+def test_octaves_charge_a_change_by_two_octaves_twice():
+    # Between longer passages spanning C3..B5, a passage two octaves below the lyre would save one
+    # note outside the range per beat. Its notes outnumber the cost of moving there and back by one
+    # octave each way, but not by two.
+    count = 3 * lyre.OCTAVE_CHANGE_COST
+    around = tuple((48, 60, 72, 83, 71, 59)[i % 6] for i in range(2 * count))
+    pitches = around + tuple((24, 26, 28, 29, 31, 33)[i % 6] for i in range(count)) + around
+    notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
+    transposes = lyre.choose_transposes(notes, lyre.skyline(notes), lyre.LOWEST, TPB, octaves=True)
+    assert transposes == ((0, 0),)
+
+
 def test_without_octaves_a_passage_folds_note_by_note():
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(LOW_THEN_HIGH))
     assert lyre.choose_transposes(notes, lyre.skyline(notes), lyre.HORN_LOWEST, TPB) == ((0, 0),)

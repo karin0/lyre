@@ -29,7 +29,7 @@ DRUM_CHANNEL = 9
 # Black-key notes a change of transposition must save. Several bars of a new key exceed it, a
 # chromatic run or a few borrowed chords do not.
 KEY_CHANGE_COST = 16
-# Skyline notes outside the range that a change of shift by whole octaves must save, with --octaves.
+# Skyline notes outside the range that a change of shift by an octave must save, with --octaves.
 # A four-bar chorale around C4 moves onto the horn at 5 or less, and lower values also move single
 # beats. A value per song waits on a song needing it.
 OCTAVE_CHANGE_COST = 5
@@ -321,8 +321,8 @@ def choose_transposes(
     A black key costs more than any octave fold because resolving it changes the pitch class.
     Folding the melody before the others keeps the melody's intervals when the song spans more
     octaves than the range. With `octaves`, a change by whole octaves costs OCTAVE_CHANGE_COST
-    melody notes outside the range instead, so a passage that crosses an edge of the range moves
-    whole rather than folding note by note.
+    melody notes outside the range per octave instead, so a passage that crosses an edge of the
+    range moves whole rather than folding note by note.
     '''
     shifts = range(-24, 25)
     count = max((n.tick for n in notes), default=-1) // beat + 1
@@ -353,7 +353,10 @@ def choose_transposes(
         for k in shifts:
             # The first of equal costs wins, so a shift stays on ties.
             moves: list[tuple[Cost, int]] = [(best[k], k), (change, cheapest)]
-            moves += ((add(best[j], (0, OCTAVE_CHANGE_COST, 0, 0)), j) for j in octaves_of[k])
+            moves += (
+                (add(best[j], (0, OCTAVE_CHANGE_COST * abs(j - k) // 12, 0, 0)), j)
+                for j in octaves_of[k]
+            )
             previous[k], source[k] = min(moves, key=lambda m: m[0])
         best = {k: add(previous[k], cost(b, k)) for k in shifts}
         sources.append(source)
