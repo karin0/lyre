@@ -57,6 +57,8 @@ typeCheckingMode = "strict"
 pythonVersion = "3.15"
 # play.py drives the game, which runs on Windows.
 pythonPlatform = "Windows"
+# The defaults, and the directories .gitignore keeps local.
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "docs", "songs"]
 
 [tool.pytest]
 pythonpath = ["."]
