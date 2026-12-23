@@ -37,6 +37,8 @@ An accompaniment note below the range can fold above the melody and take over it
 - The previous melody note. A closer note may be the melody, which usually moves by the smaller step.
 - The length of the top note. A note held for a beat or more is the melody over the notes struck under it. A shorter one may belong to an arpeggio shared by both hands, where dropping notes leaves holes.
 
+In a recorded performance, the notes of one chord can start a few ticks apart, and these rules then judge them as separate onsets. Judging the notes within the grid tolerance as one onset was tried and rejected, since it made no audible difference and every step would have to carry a second onset time for each note.
+
 A bass note struck alone has no top note to compare with, so it may still fold into the melody. Dropping every such note was rejected, since a steady bass line then loses only the notes that stand between higher ones and turns uneven.
 
 ## Quiet voices above the melody

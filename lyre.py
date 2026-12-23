@@ -300,15 +300,17 @@ def fold(pitch: int, lowest: int) -> int:
     return pitch
 
 
-def skyline(notes: tuple[Note, ...]) -> tuple[Note, ...]:
+def skyline(notes: tuple[Note, ...], tolerance: int) -> tuple[Note, ...]:
     '''The notes that no sounding note lies above at their onsets.
 
-    A note sounds at its onset even when it ends there, as a tap from a community chart does.
+    A note sounds at its onset even when it ends there, as a tap from a community chart does. One
+    that ends within `tolerance` ticks after a later onset has ended by it, since legato notes in a
+    recorded performance overlap.
     '''
     sounding: list[Note] = []
     tops: list[Note] = []
     for n in sorted(notes, key=lambda n: (n.tick, -n.pitch)):
-        sounding = [m for m in sounding if m.tick == n.tick or m.end > n.tick]
+        sounding = [m for m in sounding if m.tick == n.tick or m.end > n.tick + tolerance]
         if all(m.pitch <= n.pitch for m in sounding):
             tops.append(n)
         sounding.append(n)
@@ -401,11 +403,11 @@ def drop_folds(
     raises it above that note. A closer one may carry the melody, as one under a chord tone does,
     and so may the top note, as one over a bass note does. The melody usually moves by the smaller
     step, so the closer notes are dropped where the top note lies nearer the previous melody note.
-    A `melody` note held for a beat or more carries the melody over the notes struck under it while
-    it sounds on for more than `tolerance` ticks, so the notes raised above it are dropped as well,
-    including those struck under it in the source and raised above it by a larger shift. A note
-    folded onto a note that lies in the range and sounds on for more than `tolerance` ticks would
-    only strike that key again and blur the rhythm of the held note.
+    A `melody` note held for a beat, or up to `tolerance` ticks less, carries the melody over the
+    notes struck under it while it sounds on for more than `tolerance` ticks, so the notes raised
+    above it are dropped as well, including those struck under it in the source and raised above it
+    by a larger shift. A note folded onto a note that lies in the range and sounds on for more than
+    `tolerance` ticks would only strike that key again and blur the rhythm of the held note.
     '''
 
     def shift(tick: int) -> int:
@@ -437,7 +439,7 @@ def drop_folds(
             previous = top
         else:
             previous = highest
-    held = tuple(m for m in melody if m.end - m.tick >= beat)
+    held = tuple(m for m in melody if m.end - m.tick >= beat - tolerance)
     for i, n in enumerate(sources):
         above = [m for m in held if m.tick < n.tick < m.end - tolerance and m.pitch > n.pitch]
         if not above:
@@ -571,7 +573,7 @@ def arrange(
     numerator, denominator = song.time_signature
     beat = tpb * 4 // denominator
     tolerance = tpb // 32
-    line = skyline(tuple(n for p in melody for n in p.notes) or song.notes)
+    line = skyline(tuple(n for p in melody for n in p.notes) or song.notes, tolerance)
     transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves)
 
     notes = drop_folds(song.notes, line, transposes, lowest, beat, tolerance)
