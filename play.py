@@ -189,8 +189,8 @@ def step(notes: tuple[Note, ...]) -> None:
 
 
 def positive(value: str) -> float:
-    if (number := float(value)) <= 0:
-        raise argparse.ArgumentTypeError(f'{value} is not positive')
+    if not 0 < (number := float(value)) < math.inf:
+        raise argparse.ArgumentTypeError(f'{value} is not positive and finite')
     return number
 
 

@@ -143,6 +143,12 @@ def read_midi(path: Path) -> Song:
     )
 
 
+def positive(value: str, line: int) -> Fraction:
+    if (number := Fraction(value)) <= 0:
+        raise ValueError(f'line {line}: {value} is not positive')
+    return number
+
+
 def read_loose(text: str) -> Song:
     '''Read a community chart as one part of taps in 4/4.
 
@@ -172,7 +178,7 @@ def read_loose(text: str) -> Song:
         if not tempos or tempos[-1][1] != tempo:
             tempos.append((tick, tempo))
 
-    def read_timed(text: str) -> None:
+    def read_timed(text: str, line: int) -> None:
         nonlocal now
         beat_seconds = 4 * note_delay
         depth = 0
@@ -190,6 +196,8 @@ def read_loose(text: str) -> Song:
                         now += (note_delay / 2 if depth else note_delay) / beat_seconds
             if break_after and break_after.fullmatch(bar):
                 now += space_delay / beat_seconds
+        if depth:
+            raise ValueError(f'line {line}: unclosed bracket')
 
     def close_beat(beat: str, line: int) -> None:
         nonlocal now, bpm
@@ -199,7 +207,7 @@ def read_loose(text: str) -> Song:
         for token in BEAT_TOKEN.finditer(beat):
             at = now + Fraction(i, len(slots) or 1)
             if token[1]:
-                bpm = Fraction(token[1])
+                bpm = positive(token[1], line)
                 set_tempo(at)
             else:
                 if token[0] != ' ':
@@ -236,7 +244,7 @@ def read_loose(text: str) -> Song:
                         raise ValueError(f'line {number}: @break_after after a tempo marker')
                     break_after = re.compile(f'[{KEYS} ]{{{int(arg)}}}')
                 case ['@note_delay', arg]:
-                    note_delay, bpm = Fraction(arg), None
+                    note_delay, bpm = positive(arg, number), None
                     set_tempo(now)
                 case ['@space_delay', arg]:
                     space_delay, bpm = Fraction(arg), None
@@ -247,11 +255,11 @@ def read_loose(text: str) -> Song:
         if bpm is None:
             marker = TEMPO_MARKER.search(line)
             split = marker.start() if marker else len(line)
-            read_timed(line[:split])
+            read_timed(line[:split], number)
             if not marker:
                 continue
             line = line[split:]
-            bpm = Fraction(marker[1])  # Reads the next lines as beats.
+            bpm = positive(marker[1], number)  # Reads the next lines as beats.
         else:
             line = code.rstrip()  # Spaces starting a line are slots of its first beat.
         *closed, pending = (pending + line).split(bar_sep)
@@ -783,6 +791,8 @@ def main() -> None:
         if source.suffix.lower() in MIDI_SUFFIXES
         else read_loose(source.read_text(encoding='utf-8'))
     )
+    if not song.notes:
+        parser.error('the input has no notes')
     if args.list_parts:
         print('\n'.join(describe(i, p) for i, p in enumerate(song.parts)))
         return

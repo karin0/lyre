@@ -461,6 +461,20 @@ def test_loose_bracket_run_takes_half_delays():
     ]
 
 
+@pytest.mark.parametrize(
+    ('text', 'message'),
+    [
+        ('A\n{AS\nDF}G\n', 'line 2: unclosed bracket'),
+        ('A\n<0>B/\n', 'line 2: 0 is not positive'),
+        ('<60>A/\n<0>B/\n', 'line 2: 0 is not positive'),
+        ('A\n@note_delay 0\n', 'line 2: 0 is not positive'),
+    ],
+)
+def test_loose_error_names_its_line(text: str, message: str):
+    with pytest.raises(ValueError, match=message):
+        lyre.read_loose(text)
+
+
 def test_loose_unknown_directive_is_rejected():
     with pytest.raises(ValueError, match='@break_if'):
         lyre.read_loose('@break_if len(bar) == 4\n')
@@ -539,3 +553,13 @@ def test_cli_refuses_to_overwrite_the_input(tmp_path: Path, monkeypatch: pytest.
     with pytest.raises(SystemExit):
         lyre.main()
     assert (tmp_path / 'in.md').read_text(encoding='utf-8') == 'A\n'
+
+
+def test_cli_rejects_an_input_without_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    (tmp_path / 'in.sh').write_text('# empty\n', encoding='utf-8')
+    monkeypatch.setattr('sys.argv', ['lyre.py', str(tmp_path / 'in.sh'), '--list-parts'])
+    with pytest.raises(SystemExit):
+        lyre.main()
+    assert 'no notes' in capsys.readouterr().err

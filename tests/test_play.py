@@ -61,10 +61,11 @@ def test_speed_multiplies_every_tempo():
     check(play.parse_chart(text, 2), ((0, 'A'), (0.25, 'B'), (0.375, 'C')))
 
 
-def test_speed_must_be_positive():
+@pytest.mark.parametrize('value', ['0', '-1', 'nan', 'inf'])
+def test_speed_must_be_positive_and_finite(value: str):
     assert play.positive('1.25') == 1.25
-    with pytest.raises(argparse.ArgumentTypeError, match='0 is not positive'):
-        play.positive('0')
+    with pytest.raises(argparse.ArgumentTypeError, match=f'{value} is not positive'):
+        play.positive(value)
 
 
 def test_each_beat_splits_evenly_among_its_slots():
