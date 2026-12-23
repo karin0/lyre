@@ -162,15 +162,15 @@ def step(notes: tuple[Note, ...]) -> None:
     press on one more trigger.
     '''
     downs: queue.SimpleQueue[str] = queue.SimpleQueue()
-    held: set[str] = set()
+    held: set[int] = set()
 
     def on_event(event: keyboard.KeyboardEvent) -> None:
-        name = event.name or ''
+        # The name follows Shift and Caps Lock, the scan code does not.
         if event.event_type == keyboard.KEY_UP:
-            held.discard(name)
-        elif name not in held:
-            held.add(name)
-            downs.put(name)
+            held.discard(event.scan_code)
+        elif event.scan_code not in held:
+            held.add(event.scan_code)
+            downs.put((event.name or '').lower())
 
     keyboard.hook(on_event)
     presses = iter(sorted({press for press, _, _ in notes}))

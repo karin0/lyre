@@ -267,3 +267,15 @@ def test_step_keeps_the_gap_before_a_repeated_key(monkeypatch: pytest.MonkeyPatc
         (gap, 'a', True),
         (gap, 'a', False),
     ]
+
+
+def test_step_ignores_the_repeat_of_a_held_trigger(monkeypatch: pytest.MonkeyPatch, sent: Sent):
+    step_with(monkeypatch, ((0, 0, 'A'), (1, 1, 'S')), (K_DOWN, K_DOWN))
+    assert [key for _, key, down in sent if down] == ['a']
+
+
+def test_step_takes_triggers_under_caps_lock_and_shift(monkeypatch: pytest.MonkeyPatch, sent: Sent):
+    # Caps Lock names the key K. Shift pressed before the release changes the name of that event.
+    events: tuple[Event, ...] = (('down', 37, 'K'), K_UP, K_DOWN, ('up', 37, 'K'), K_DOWN)
+    step_with(monkeypatch, ((0, 0, 'A'), (1, 1, 'S'), (2, 2, 'D')), events)
+    assert [key for _, key, down in sent if down] == ['a', 's', 'd']
