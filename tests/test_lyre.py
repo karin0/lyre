@@ -461,6 +461,11 @@ def test_loose_bracket_run_takes_half_delays():
     ]
 
 
+def test_loose_full_width_parentheses_hold_a_chord():
+    left, right = '\N{FULLWIDTH LEFT PARENTHESIS}', '\N{FULLWIDTH RIGHT PARENTHESIS}'
+    assert loose(f'{left}AD{right}G') == loose('(AD)G')
+
+
 @pytest.mark.parametrize(
     ('text', 'message'),
     [
@@ -517,6 +522,12 @@ def test_loose_tempo_marker_changes_the_tempo_at_its_slot():
     assert lyre.read_loose(text).tempos == ((0, 1_000_000), (240, 500_000), (TPB, 666_667))
 
 
+def test_loose_tempo_marker_before_a_directive_is_kept():
+    text = "<120>A/\n<90>\n@bar_sep '|'\nB|\n"
+    assert loose(text) == [(0, 'A'), (1, 'B')]
+    assert lyre.read_loose(text).tempos == ((0, 500_000), (TPB, 666_667))
+
+
 def test_loose_switches_between_beats_and_delays():
     # At the default 100 BPM, a key takes a quarter of a beat.
     text = 'AB<120>C /\n@note_delay 0.25\nDE\n'
@@ -535,7 +546,9 @@ def test_loose_switches_between_beats_and_delays():
 def test_cli_converts_a_community_chart_to_its_timing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    (tmp_path / 'in.sh').write_text('(AD) G/H\n', encoding='utf-8')
+    # Windows editors may start a file with a byte order mark.
+    text = '@note_delay 0.15\n(AD) G/H\n'
+    (tmp_path / 'in.sh').write_text(text, encoding='utf-8-sig')
     monkeypatch.setattr('sys.argv', ['lyre.py', str(tmp_path / 'in.sh')])
     lyre.main()
     notes = play.parse_chart((tmp_path / 'in.md').read_text(encoding='utf-8'))

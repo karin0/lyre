@@ -48,6 +48,9 @@ BEAT_TOKEN = re.compile(rf'{TEMPO_MARKER.pattern}|{SLOT_PATTERN}')
 NOTE_DELAY = Fraction('0.15')
 SPACE_DELAY = Fraction('0.1')
 LOOSE_TICKS_PER_BEAT = 480
+ASCII_PARENTHESES = str.maketrans(  # Chinese input methods write the full-width ones.
+    '\N{FULLWIDTH LEFT PARENTHESIS}\N{FULLWIDTH RIGHT PARENTHESIS}', '()'
+)
 
 
 @dataclass(frozen=True)
@@ -216,15 +219,18 @@ def read_loose(text: str) -> Song:
         now += 1
 
     def close_pending(line: int) -> None:
-        nonlocal pending
+        nonlocal pending, bpm
         if SLOT.search(pending):
             close_beat(pending, line)
+        elif markers := TEMPO_MARKER.findall(pending):
+            bpm = positive(markers[-1], line)
+            set_tempo(now)
         pending = ''
 
     set_tempo(now)
     number = 0
     for number, raw in enumerate(text.splitlines(), 1):
-        code = raw.partition('#')[0]
+        code = raw.partition('#')[0].translate(ASCII_PARENTHESES)
         line = code.strip()
         if not line:
             continue
@@ -789,7 +795,7 @@ def main() -> None:
     song = (
         read_midi(source)
         if source.suffix.lower() in MIDI_SUFFIXES
-        else read_loose(source.read_text(encoding='utf-8'))
+        else read_loose(source.read_text(encoding='utf-8-sig'))
     )
     if not song.notes:
         parser.error('the input has no notes')
