@@ -404,8 +404,8 @@ def drop_folds(
     A `melody` note held for a beat or more carries the melody over the notes struck under it while
     it sounds on for more than `tolerance` ticks, so the notes raised above it are dropped as well,
     including those struck under it in the source and raised above it by a larger shift. A note
-    folded onto the pitch of a note that sounds on for more than `tolerance` ticks would only
-    strike that key again and blur the rhythm of the held note.
+    folded onto a note that lies in the range and sounds on for more than `tolerance` ticks would
+    only strike that key again and blur the rhythm of the held note.
     '''
 
     def shift(tick: int) -> int:

@@ -27,6 +27,8 @@ Several beats often tie as the place to change the shift. Moving the change to t
 
 A note that is still outside the range is folded by octaves on its own, even though a melody that leaves the range for a few notes breaks at each of them. Moving the whole bar or passage by an octave by default was tried in several forms, and made more songs worse than better. Where the melody rests, such a rule moves the passage for the sake of its bass, and a moved passage usually leaps at both of its ends.
 
+Where two notes below the range fold onto one key, the later one is kept even while the earlier one sounds. Dropping it was rejected, since the bass voices below the range overlap throughout a dense arrangement, and their rhythm would thin out.
+
 ## Notes folded above the melody
 
 An accompaniment note below the range can fold above the melody and take over its line. No rule that reads a single onset can tell it from a melody note under a chord tone, which has to be kept. The conversion therefore uses the following signs:
