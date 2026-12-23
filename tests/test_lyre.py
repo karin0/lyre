@@ -229,6 +229,21 @@ def test_melody_folded_above_a_chord_tone_is_kept():
     )
 
 
+def test_note_a_fifth_below_the_top_is_dropped_when_folded_above_it():
+    # A melody B4 E4 over A3 or B3. On the horn, each folds above the E4 and nearer the B4. The A3
+    # lies a perfect fifth below the E4 and is accompaniment. The B3, a fourth below, may be melody.
+    far = (tap(0, 71), tap(TPB, 57), tap(TPB, 64))
+    close = (tap(0, 71), tap(TPB, 59), tap(TPB, 64))
+    assert (
+        lyre.drop_folds(far, lyre.skyline(far), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+        == far[:1] + far[2:]
+    )
+    assert (
+        lyre.drop_folds(close, lyre.skyline(close), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+        == close
+    )
+
+
 def test_bass_folded_above_a_held_melody_note_is_dropped():
     # A melody G4 held for a beat over A3. On the horn, A3 would fold to A4 above the G4.
     notes = (Note(0, 67, TPB), tap(TPB // 2, 57))

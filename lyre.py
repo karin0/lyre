@@ -33,6 +33,9 @@ KEY_CHANGE_COST = 16
 # A four-bar chorale around C4 moves onto the horn at 5 or less, and lower values also move single
 # beats. A value per song waits on a song needing it.
 OCTAVE_CHANGE_COST = 5
+# Semitones below the top note of its onset from which a note is accompaniment, a perfect fifth. A
+# melody running under a chord tone stays closer to it.
+ACCOMPANIMENT_DISTANCE = 7
 LYRE_PROGRAM = 46  # General MIDI orchestral harp, the closest timbre to the lyre.
 BARS_PER_PARAGRAPH = 4
 MIDI_SUFFIXES = ('.mid', '.midi')
@@ -380,14 +383,15 @@ def drop_folds(
     '''Shift `sources` by `transposes`, and drop the notes that folding would raise above the
     melody or onto a sounding key.
 
-    At an onset, either the top note or the highest folded note may carry the melody, as a bass
-    note under a low melody or a melody note under a chord tone does. The melody usually moves by
-    the smaller step, so the raised notes are dropped where the top note lies nearer the previous
-    melody note. A `melody` note held for a beat or more carries the melody over the notes struck
-    under it while it sounds on for more than `tolerance` ticks, so the notes raised above it are
-    dropped as well, including those struck under it in the source and raised above it by a larger
-    shift. A note folded onto the pitch of a note that sounds on for more than `tolerance` ticks
-    would only strike that key again and blur the rhythm of the held note.
+    At an onset, a note at least ACCOMPANIMENT_DISTANCE below the top note is dropped when folding
+    raises it above that note. A closer one may carry the melody, as one under a chord tone does,
+    and so may the top note, as one over a bass note does. The melody usually moves by the smaller
+    step, so the closer notes are dropped where the top note lies nearer the previous melody note.
+    A `melody` note held for a beat or more carries the melody over the notes struck under it while
+    it sounds on for more than `tolerance` ticks, so the notes raised above it are dropped as well,
+    including those struck under it in the source and raised above it by a larger shift. A note
+    folded onto the pitch of a note that sounds on for more than `tolerance` ticks would only
+    strike that key again and blur the rhythm of the held note.
     '''
 
     def shift(tick: int) -> int:
@@ -407,7 +411,10 @@ def drop_folds(
     for tick in sorted(tops):
         top = fold(tops[tick], lowest)
         crossing = [i for i in struck[tick] if folded[i] > max(top, notes[i].pitch)]
-        highest = max(folded[i] for i in struck[tick])
+        far = {i for i in crossing if tops[tick] - notes[i].pitch >= ACCOMPANIMENT_DISTANCE}
+        dropped |= far
+        crossing = [i for i in crossing if i not in far]
+        highest = max(folded[i] for i in struck[tick] if i not in far)
         if crossing and previous is not None and abs(top - previous) < abs(highest - previous):
             dropped.update(crossing)
             previous = top
