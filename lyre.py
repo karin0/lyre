@@ -428,7 +428,10 @@ def drop_folds(
         far = {i for i in crossing if tops[tick] - notes[i].pitch >= ACCOMPANIMENT_DISTANCE}
         dropped |= far
         crossing = [i for i in crossing if i not in far]
-        highest = max(folded[i] for i in struck[tick] if i not in far)
+        # With --melody, a note above the top note belongs to another part.
+        highest = max(
+            folded[i] for i in struck[tick] if i not in far and notes[i].pitch <= tops[tick]
+        )
         if crossing and previous is not None and abs(top - previous) < abs(highest - previous):
             dropped.update(crossing)
             previous = top
