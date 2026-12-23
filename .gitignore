@@ -6,6 +6,7 @@ __pycache__/
 # Songs and their generated charts and previews.
 *.mid
 /*.md
+!/AGENTS.md
 !/README.md
 
 # Local songs, community charts, the charts generated beside them, and per-song scripts.
