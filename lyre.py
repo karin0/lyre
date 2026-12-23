@@ -685,7 +685,7 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
 def write_midi(chart: Chart, path: Path) -> None:
     '''Render the chart as a harp track on the original tempo map.
 
-    A held key sounds until its release, a tapped one rings for one beat.
+    A held key sounds until its release, a tapped one rings for a quarter note.
     '''
     song = chart.song
     ring = song.ticks_per_beat
