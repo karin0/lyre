@@ -138,6 +138,11 @@ def test_thin_drops_doublings_then_fifths():
     assert lyre.thin((48, 55, 57, 64), 3) == (48, 57, 64)
 
 
+def test_thin_keeps_the_last_copy_of_a_doubled_tone():
+    # C3 F3 F4 G4 B4: once F4 is gone, F3 is no doubling, and the fifth G4 goes next.
+    assert lyre.thin((48, 53, 65, 67, 71), 3) == (48, 53, 71)
+
+
 def test_max_keys_caps_every_press():
     notes = tuple(tap(0, p) for p in (48, 52, 55, 60))
     assert lyre.arrange(song(notes), 2).events == ((0, ((48, 0), (60, 0))),)

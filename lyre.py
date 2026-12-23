@@ -540,15 +540,15 @@ def thin(pitches: tuple[int, ...], max_keys: int) -> tuple[int, ...]:
     Among inner voices, octave doublings go first, then perfect fifths above another chord
     tone, then the voices nearest the top.
     '''
-    if len(pitches) <= max_keys:
-        return pitches
-    classes = [p % 12 for p in pitches]
+    kept = list(pitches)
 
     def redundancy(p: int) -> tuple[bool, bool, int]:
+        classes = [q % 12 for q in kept]
         return classes.count(p % 12) > 1, (p - 7) % 12 in classes, p
 
-    inner = sorted(pitches[1:-1], key=redundancy)
-    return tuple(sorted([pitches[-1], pitches[0], *inner][:max_keys]))
+    while len(kept) > max_keys:
+        kept.remove(max(kept[1:-1] or kept[:1], key=redundancy))
+    return tuple(kept)
 
 
 def arrange(
