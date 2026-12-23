@@ -828,12 +828,12 @@ def main() -> None:
     chart_path: Path = args.output or default_chart_path(
         source, args.max_keys, args.horn, args.octaves, args.hold, parts, melody, human
     )
-    if chart_path.resolve() == source.resolve():
-        parser.error('the chart would overwrite the input, pass -o')
+    preview_path = chart_path.with_suffix('.lyre.mid') if args.midi else None
+    if source.resolve() in (path.resolve() for path in (chart_path, preview_path) if path):
+        parser.error('the output would overwrite the input, pass another -o')
     chart_path.write_text(render(chart, source.stem, human=human), encoding='utf-8')
     print(chart_path)
-    if args.midi:
-        preview_path = chart_path.with_suffix('.lyre.mid')
+    if preview_path:
         write_midi(chart, preview_path)
         print(preview_path)
 

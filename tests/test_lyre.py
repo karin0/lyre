@@ -568,6 +568,22 @@ def test_cli_refuses_to_overwrite_the_input(tmp_path: Path, monkeypatch: pytest.
     assert (tmp_path / 'in.md').read_text(encoding='utf-8') == 'A\n'
 
 
+def test_cli_refuses_to_overwrite_the_input_with_the_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    source = tmp_path / 'song.lyre.mid'
+    midi = mido.MidiFile(ticks_per_beat=TPB)
+    midi.tracks.append(mido.MidiTrack([mido.Message('note_on', note=60, velocity=80)]))
+    midi.save(source)
+    before = source.read_bytes()
+    chart_path = tmp_path / 'song.md'
+    monkeypatch.setattr('sys.argv', ['lyre.py', str(source), '--midi', '-o', str(chart_path)])
+    with pytest.raises(SystemExit):
+        lyre.main()
+    assert source.read_bytes() == before
+    assert not chart_path.exists()
+
+
 def test_cli_rejects_an_input_without_notes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
