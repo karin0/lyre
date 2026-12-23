@@ -1,8 +1,12 @@
 import argparse
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import pytest
+
+from keyboard import KeyboardEvent
 
 import lyre
 import play
@@ -105,6 +109,12 @@ def test_timeline_releases_a_key_held_shorter_than_the_gap_right_after_its_press
     ]
 
 
+def test_timeline_widens_a_gap_too_short_for_the_game():
+    # Q is released 0.04 s before its next press, less than REPRESS_GAP.
+    notes = ((0, 0.46, 'Q'), (0.5, 0.5, 'Q'))
+    assert [t for t, _, _, _ in play.timeline(notes)] == [0, 0.5 - play.REPRESS_GAP, 0.5, 0.5]
+
+
 def test_perform_releases_held_keys_when_stopped(monkeypatch: pytest.MonkeyPatch):
     sent: list[tuple[str, bool]] = []
 
@@ -193,3 +203,67 @@ def test_song_played_to_its_end_turns_scroll_lock_off(
     monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: toggled.append(now))
     play.main()
     assert toggled == [pytest.approx(play.START_DELAY)]
+
+
+type Sent = list[tuple[float, str, bool]]
+type Event = tuple[Literal['down', 'up'], int, str]
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
+    '''The keys sent on a clock that only sleeping advances.'''
+    now = 0.0
+    keys: Sent = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def press(key: str) -> None:
+        keys.append((now, key, True))
+
+    def release(key: str) -> None:
+        keys.append((now, key, False))
+
+    monkeypatch.setattr(play.time, 'monotonic', lambda: now)
+    monkeypatch.setattr(play.time, 'sleep', sleep)
+    monkeypatch.setattr(play.keyboard, 'press', press)
+    monkeypatch.setattr(play.keyboard, 'release', release)
+    return keys
+
+
+def step_with(
+    monkeypatch: pytest.MonkeyPatch,
+    notes: tuple[play.Note, ...],
+    events: tuple[Event, ...],
+) -> None:
+    def hook(callback: Callable[[KeyboardEvent], None]) -> None:
+        # Quitting after the events ends a player that missed one.
+        for event_type, code, name in (*events, QUIT):
+            callback(KeyboardEvent(event_type, code, name))
+
+    monkeypatch.setattr(play.keyboard, 'hook', hook)
+    play.step(notes)
+
+
+K_DOWN: Event = ('down', 37, 'k')
+K_UP: Event = ('up', 37, 'k')
+QUIT: Event = ('down', 41, play.QUIT)
+
+
+def test_step_keeps_the_gap_before_a_repeated_key(monkeypatch: pytest.MonkeyPatch, sent: Sent):
+    # Q is held until the second trigger, which presses it again in a chord with W. The third
+    # trigger presses A, which was up, right after the release of W.
+    notes = ((0, 1, 'Q'), (1, 1, 'Q'), (1, 2, 'W'), (2, 2, 'A'))
+    step_with(monkeypatch, notes, (K_DOWN, K_UP) * 3)
+    gap = play.REPRESS_GAP
+    assert sent == [
+        (0, 'q', True),
+        (0, 'q', False),
+        (gap, 'q', True),
+        (gap, 'w', True),
+        (gap, 'q', False),
+        (gap, 'w', False),
+        (gap, 'a', True),
+        (gap, 'a', False),
+    ]

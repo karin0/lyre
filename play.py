@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import itertools
 import math
 import queue
 import re
@@ -67,14 +68,14 @@ def timeline(notes: tuple[Note, ...]) -> list[tuple[float, int, str, bool]]:
     '''Key actions (seconds, order, key, down) sorted by time.
 
     At one moment, held keys release before new presses, and taps release after all presses
-    so that a chord goes down together. A held key pressed again at its release goes up
-    REPRESS_GAP earlier, or right after its press if it is held shorter than that.
+    so that a chord goes down together. A held key goes up at least REPRESS_GAP before its next
+    press, or right after its own press if the two are closer than that.
     '''
-    presses = {(press, key) for press, _, key in notes}
+    following: dict[str, float] = {}  # key -> its next press
     actions: list[tuple[float, int, str, bool]] = []
-    for press, release, key in notes:
-        if (release, key) in presses:
-            release = max(press, release - REPRESS_GAP)
+    for press, release, key in sorted(notes, reverse=True):
+        release = max(press, min(release, following.get(key, math.inf) - REPRESS_GAP))
+        following[key] = press
         actions.append((press, 1, key, True))
         actions.append((release, 2 if release == press else 0, key, False))
     return sorted(actions)
@@ -90,22 +91,31 @@ def perform(notes: tuple[Note, ...], wait: Callable[[float, set[int]], bool]) ->
     '''Send each key action once `wait` returns for its time, stopping when it returns False.
 
     `wait` receives the scan codes held down and may release them, and a later release of a
-    key that is up is skipped.
+    key that is up is skipped. A chord waits until each of its keys has been up for REPRESS_GAP,
+    since `wait` may return for a release and the next press at once.
     '''
     # keyboard builds its name table on the first lookup, which would delay the first note.
     codes = {key: keyboard.key_to_scan_codes(key.lower())[0] for _, _, key in notes}
     down: set[int] = set()
+    ready: dict[int, float] = {}  # scan code -> when the game accepts its next press
     try:
-        for at, _, key, press in timeline(notes):
+        for (at, _, press), actions in itertools.groupby(
+            timeline(notes), key=lambda a: (a[0], a[1], a[3])
+        ):
             if not wait(at, down):
                 return
-            code = codes[key]
+            chord = [codes[key] for _, _, key, _ in actions]
             if press:
-                keyboard.press(code)
-                down.add(code)
-            elif code in down:
-                keyboard.release(code)
-                down.discard(code)
+                now = time.monotonic()
+                time.sleep(max(0, *(ready.get(code, now) - now for code in chord)))
+                for code in chord:
+                    keyboard.press(code)
+                    down.add(code)
+            else:
+                for code in down.intersection(chord):
+                    keyboard.release(code)
+                    down.discard(code)
+                    ready[code] = time.monotonic() + REPRESS_GAP
     finally:
         release(down)
 
