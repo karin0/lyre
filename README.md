@@ -1,6 +1,6 @@
 # lyre
 
-`lyre.py` converts a MIDI file or a chart copied from the community into a key chart for the Windsong Lyre in Genshin Impact, written for `play.py` or for a human to read, and optionally renders the chart back to MIDI for listening. `play.py` plays a chart in the game.
+`lyre.py` converts a MIDI file or a chart copied from the community into a key chart for the Windsong Lyre, the Nightwind Horn or the Ukulele in Genshin Impact, written for `play.py` or for a human to read, and optionally renders the chart back to MIDI for listening. `play.py` plays a chart in the game.
 
 ```sh
 uv run lyre.py song.mid                             # writes song.md
@@ -9,6 +9,7 @@ uv run lyre.py song.mid --midi                      # writes song.md and song.ly
 uv run lyre.py song.mid --horn --max-keys 2 --hold  # writes song.horn.max2.hold.md
 uv run lyre.py song.mid --max-keys 2 -o easy.md     # writes easy.md
 uv run lyre.py song.mid --horn --octaves            # writes song.horn.octaves.md
+uv run lyre.py song.mid --ukulele chords            # writes song.ukulele.chords.md
 uv run lyre.py song.mid --list-parts                # lists the parts to pick with --parts
 uv run lyre.py copy.sh                              # reads a community chart, writes copy.md
 uv run lyre.py song.mid --parts 0 5                 # writes song.parts0+5.md
@@ -19,9 +20,11 @@ uv run play.py song.md -f b15:3                     # plays song.md from bar 15 
 ./check.sh                                          # ruff, pyright, pytest
 ```
 
-## Instrument
+## Instruments
 
 The lyre has the 21 white keys C3 to B5. `QWERTYU` plays C5 to B5, `ASDFGHJ` C4 to B4, `ZXCVBNM` C3 to B3. The horn has only the upper two rows, C4 to B5. The lyre plucks, while the horn sounds for as long as a key is held, and each held key releases on its own.
+
+The ukulele plucks as well. `ASDFGHJ` plays C5 to B5 and `ZXCVBNM` C4 to B4, one row below the same notes on the horn. Each key of `QWERTYU` strums a chord, in this order C, Dm, Em, F, G, Am and G7. `--ukulele chords` plays the same notes as `--horn` and adds a chord key where the song itself strikes that chord in a recurring rhythm. `--ukulele notes` leaves the chord keys out.
 
 ## Chart format
 
@@ -51,11 +54,15 @@ with one slot a 1/24 note. `play.py` reads both formats.
 
 1. Each channel of each track is a part, and channel 10 holds drums, which are left out. All notes of the parts chosen with `--parts`, or of every part by default, are collected with their onsets and ends.
 2. Each beat is shifted by a semitone count in -24..24. The shifts leave the fewest notes on black keys, then the fewest melody notes outside the range, then the fewest notes outside the range, preferring the smallest shift on remaining ties. A song in one key keeps one shift. A modulation lasting several bars gets its own shift, while a chromatic run or a few borrowed chords stay on the shift around them. The chart lists each change after the first shift, such as `transposed +5 semitones, -8 from bar 19 beat 3`. The highest sounding notes are taken for the melody. Where the melody rests, these belong to the accompaniment, and in a song whose melody lies far above its accompaniment that can cost the melody an octave. `--melody` takes the melody from the given parts alone, in this step and the next. With `--octaves`, the shift may also change by whole octaves, so a passage that crosses an edge of the range, such as a chorale around C4 on the horn, moves whole and keeps its voicing. On some songs it also moves passages that should stay, so compare the charts with and without it by listening.
-3. Notes still outside the range are folded by octaves into it. The range is C3 to B5, or C4 to B5 with `--horn`. A folded note is dropped where it would cover the melody, as a bass note folded above a low melody does, or where it would only strike again a key on which a note already in the range still sounds. Where a line doubled in octaves leaves the range at the top, the whole phrase keeps only its lower octave.
+3. Notes still outside the range are folded by octaves into it. The range is C3 to B5, or C4 to B5 with `--horn` and `--ukulele`. A folded note is dropped where it would cover the melody, as a bass note folded above a low melody does, or where it would only strike again a key on which a note already in the range still sounds. Where a line doubled in octaves leaves the range at the top, the whole phrase keeps only its lower octave.
 4. Each note still on a black key moves one semitone down or up, whichever clashes less with the white-key notes whose onsets lie within one beat, weighted by time distance. The interval roughness table is `ROUGHNESS` in `lyre.py`.
 5. Each beat gets the coarsest grid (1, 2, 3, 4, 6, 8, 12 or 16 slots) that puts every onset in the beat within 1/32 of a quarter note of a slot, and with `--hold` every note end in it as well. A passage gets no finer grid than it uses, and a few irregular notes widen only their own beats. With `--human`, the whole song gets the one grid that fits every onset, so that a slot always has the same length. Notes that fall into the same slot and key merge into one press. Tempo changes move to the nearest slot of their beat.
 6. With `--max-keys N`, a press with more than N keys keeps its top voice as the melody, then the bass, then the inner voices that add the most harmony. Among inner voices, those doubling a pitch class are removed first, then those a perfect fifth above another chord tone, then those nearest the top. Removed notes are dropped rather than delayed, so every kept note stays on its original onset.
 7. Every press is a tap, or with `--hold` the key stays down until the latest end among its merged notes, placed on the grid like an onset. A key pressed again is released at that press, and a note that ends within the grid tolerance of its onset stays a tap. `--max-keys` limits the keys pressed in one slot, and keys held from earlier slots do not count toward it.
+
+With `--ukulele chords`, a chord key is added to the notes of a slot where the source strikes exactly the notes of its chord at once, in any octaves, and the bar before or after has such a chord within a sixteenth note of the same place. Chords less than a beat apart, or a dotted quarter in 6/8, 9/8 and 12/8, are thinned to the ones on a beat, and then to the earlier ones. The bar lines have to be right for this, so a performance recorded without a metronome gets few or misplaced chords.
+
+`--max-keys` does not apply to `--ukulele chords`, and `--hold` does not apply to the ukulele, since a held key sounds as long as a tap there.
 
 Only the first time signature is used for bar lines.
 
@@ -74,7 +81,7 @@ Lines starting with `@` are directives:
 
 The keys then go through steps 2 to 7 above as one part in 4/4. Onsets that would need more than 16 slots in a beat, such as a space and a bracketed key in one beat at the default times, move by up to 1/32 beat. A chart whose default path is its input, such as `copy.md`, needs `-o`.
 
-The preview MIDI written with `--midi` is named after the chart, such as `song.human.lyre.mid` beside `song.human.md`. It follows the grid of the chart, keeps the original tempo map and plays every press on a General MIDI harp. A held key sounds until its release, and a tap rings for a quarter note or until the same key is pressed again. The ring of a quarter note is an estimate, since each instrument in the game decays differently. Every tap rings equally long, so a song whose melody outlasts the notes around it, such as half-beat melody notes over an arpeggio of sixteenths, loses that contrast in the preview and in the game alike. `--horn --hold` keeps it.
+The preview MIDI written with `--midi` is named after the chart, such as `song.human.lyre.mid` beside `song.human.md`. It follows the grid of the chart, keeps the original tempo map and plays every press on a General MIDI harp, or on a nylon guitar with `--ukulele`. A held key sounds until its release, and a tap rings for a quarter note or until the same key is pressed again. The ring of a quarter note is an estimate, since each instrument in the game decays differently. Every tap rings equally long, so a song whose melody outlasts the notes around it, such as half-beat melody notes over an arpeggio of sixteenths, loses that contrast in the preview and in the game alike. `--horn --hold` keeps it.
 
 ## Playing
 

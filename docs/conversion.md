@@ -1,6 +1,6 @@
 # Melody and range
 
-The lyre has three octaves and the horn has two, both without black keys, while most songs span more. This document explains how `lyre.py` decides which notes keep their place when a song does not fit, in steps 2 and 3 of the conversion in the [README](../README.md#conversion), and which alternatives were tried and rejected. The rules themselves are in `choose_transposes`, `drop_folds` and `drop_doublings`.
+The lyre has three octaves, and the horn and the ukulele have two, all without black keys, while most songs span more. This document explains how `lyre.py` decides which notes keep their place when a song does not fit, in steps 2 and 3 of the conversion in the [README](../README.md#conversion), and which alternatives were tried and rejected. The rules themselves are in `choose_transposes`, `drop_folds` and `drop_doublings`.
 
 ## The skyline as the melody
 
@@ -40,6 +40,15 @@ An accompaniment note below the range can fold above the melody and take over it
 In a recorded performance, the notes of one chord can start a few ticks apart, and these rules then judge them as separate onsets. Judging the notes within the grid tolerance as one onset was tried and rejected, since it made no audible difference and every step would have to carry a second onset time for each note.
 
 A bass note struck alone has no top note to compare with, so it may still fold into the melody. Dropping every such note was rejected, since a steady bass line then loses only the notes that stand between higher ones and turns uneven.
+
+## Chord keys of the ukulele
+
+A chord key only doubles notes that the song strikes at that moment. It strums brighter than single notes and slightly louder than its own notes played singly, so it works as an accent over them. The rule is in `strum`.
+
+- Playing the accompaniment on the chord keys, with the melody as the only single notes, was rejected. An accompaniment is often an arpeggio that never strikes a whole chord at once, so nearly all of its chords would be additions, and they sound like additions wherever they are placed.
+- Replacing the notes of a struck chord by its key was rejected, since the sudden change from single notes to a strum stands out. The single notes therefore continue under it.
+- Choosing the strong beats of the time signature was rejected, since at most about half of the chords that a song strikes fall on them, and a syncopated song would lose its own accents. A chord that recurs in the next bar belongs to the rhythm of the song, while a single one sounds accidental.
+- Strums half a beat apart blur into one another, even where the song strikes its chords that closely.
 
 ## Quiet voices above the melody
 

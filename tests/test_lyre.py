@@ -391,12 +391,231 @@ def test_melody_parts_keep_their_notes_in_the_range():
     assert octave(lyre.arrange(both, melody=(melody,))) == 12
 
 
+def chord(beat: float, *pitches: int) -> tuple[Note, ...]:
+    return tuple(tap(int(beat * TPB), p) for p in pitches)
+
+
+C_CHORD = (60, 64, 67)
+
+
+def strums(notes: tuple[Note, ...], signature: tuple[int, int] = (4, 4)) -> list[tuple[float, str]]:
+    '''The time in beats of the time signature and the key of each chord key struck.'''
+    source = Song((Part('', 0, None, notes),), TPB, ((0, 500_000),), signature)
+    chart = lyre.arrange(source, instrument=lyre.UKULELE_CHORDS)
+    return [(float(at), k) for at, keys in chart.events for k, _ in keys if k in 'QWERTYU']
+
+
+def test_ukulele_notes_sit_a_row_below_the_horn():
+    notes = tuple(tap(i * TPB, p) for i, p in enumerate((60, 71, 72, 83)))
+
+    def keys(instrument: lyre.Instrument) -> str:
+        return ''.join(
+            k
+            for _, keys in lyre.arrange(song(notes), instrument=instrument).events
+            for k, _ in keys
+        )
+
+    assert keys(lyre.HORN) == 'AJQU'
+    assert keys(lyre.UKULELE_NOTES) == 'ZMAJ'
+
+
+def test_ukulele_chords_add_to_the_notes():
+    notes = chord(0, *C_CHORD, 76) + chord(1, 74) + chord(4, *C_CHORD)
+    with_chords = lyre.arrange(song(notes), instrument=lyre.UKULELE_CHORDS).events
+    singles = lyre.arrange(song(notes), instrument=lyre.UKULELE_NOTES).events
+    added = tuple(
+        (at, (*keys, ('Q', Fraction(0))) if at in (0, 4) else keys) for at, keys in singles
+    )
+    assert with_chords == added
+
+
+def test_ukulele_strums_every_chord_key_on_exactly_its_notes():
+    triads = ((48, 52, 55), (50, 53, 57), (52, 55, 59), (53, 57, 60), (55, 59, 62), (57, 60, 64))
+    chords = (*triads, (55, 59, 62, 65))
+    notes = tuple(n for i, pitches in enumerate(chords) for n in chord(4 * i, *pitches))
+    assert strums(notes) == [(4 * i, k) for i, k in enumerate('QWERTYU')]
+    # A fifth without its third, and a chord with a sixth added, are other chords.
+    assert not strums(chord(0, 60, 67) + chord(4, 60, 67))
+    assert not strums(chord(0, 60, 64, 67, 69) + chord(4, 60, 64, 67, 69))
+
+
+def test_ukulele_leaves_out_a_chord_that_does_not_recur_in_the_next_bar():
+    notes = chord(0, *C_CHORD) + chord(4, *C_CHORD) + chord(9, *C_CHORD) + chord(17, *C_CHORD)
+    assert strums(notes) == [(0, 'Q'), (4, 'Q')]
+    # The harmony may change, and the chord may come between the beats.
+    assert strums(chord(1.5, *C_CHORD) + chord(5.5, 60, 65, 69)) == [(1.5, 'Q'), (5.5, 'R')]
+
+
+def test_ukulele_strums_are_at_least_a_beat_apart():
+    # The chord on beat 2 stays rather than the earlier one before it.
+    close = tuple(n for bar in (0, 4) for at in (0.5, 1, 3, 3.5) for n in chord(bar + at, *C_CHORD))
+    assert [at for at, _ in strums(close)] == [1, 3, 5, 7]
+
+
+def test_ukulele_prefers_the_chord_on_a_beat_to_one_a_sixteenth_before_it():
+    pushed = tuple(n for bar in (0, 4) for at in (0.75, 1) for n in chord(bar + at, *C_CHORD))
+    assert [at for at, _ in strums(pushed)] == [1, 5]
+    between = tuple(n for bar in (0, 4) for at in (1.25, 1.75) for n in chord(bar + at, *C_CHORD))
+    assert [at for at, _ in strums(between)] == [1.25, 5.25]
+
+
+def test_ukulele_reads_the_beats_of_a_performance_that_strays_from_them():
+    early = TPB // 20
+
+    def strummed(*ticks: int) -> list[int]:
+        notes = tuple(tap(4 * TPB * bar + t, p) for bar in (0, 1) for t in ticks for p in C_CHORD)
+        return [round(at * 16) for at, _ in strums(notes)]
+
+    # A downbeat struck early still goes before the chord half a beat ahead of it.
+    assert strummed(7 * TPB // 2, 4 * TPB - early) == [63, 127]
+    # Two beats struck closer together are still two beats.
+    assert strummed(early, TPB - early) == [1, 15, 65, 79]
+
+
+def test_ukulele_chord_recurs_within_a_sixteenth_of_its_place():
+    assert strums(chord(1.75, *C_CHORD) + chord(6, *C_CHORD)) == [(1.75, 'Q'), (6, 'Q')]
+    assert not strums(chord(1.5, *C_CHORD) + chord(6, *C_CHORD))
+
+
+@pytest.mark.parametrize('signature', [(3, 8), (5, 8), (7, 8), (9, 8), (7, 16)])
+def test_ukulele_strums_in_a_bar_of_an_odd_length(signature: tuple[int, int]):
+    # Counted in quarter notes, as `chord` does.
+    numerator, denominator = signature
+    bar = numerator * 4 / denominator
+    down = tuple(n for i in range(4) for n in chord(i * bar, *C_CHORD))
+    assert [at for at, _ in strums(down, signature)] == [i * numerator for i in range(4)]
+    late = tuple(n for i in range(4) for n in chord(i * bar + 0.75, *C_CHORD))
+    assert len(strums(late, signature)) == 4
+
+
+def test_ukulele_prefers_a_downbeat_to_the_end_of_an_odd_bar():
+    notes = tuple(n for i in range(4) for at in (0, 3) for n in chord(i * 3.5 + at, *C_CHORD))
+    assert [at for at, _ in strums(notes, (7, 8))] == [0, 7, 14, 21, 27]
+
+
+def test_ukulele_strums_a_dotted_quarter_apart_in_a_compound_time():
+    eighths = tuple(n for i in range(12) for n in chord(i / 2, *C_CHORD))
+    assert [at for at, _ in strums(eighths, (6, 8))] == [0, 3, 6, 9]
+    assert [at for at, _ in strums(eighths, (3, 4))] == [0, 1, 2, 3, 4, 5]
+    # Of two chords between the beats, the earlier one stays.
+    between = tuple(n for i in (1, 2, 7, 8) for n in chord(i / 2, *C_CHORD))
+    assert [at for at, _ in strums(between, (6, 8))] == [1, 7]
+
+
+def test_ukulele_strums_once_for_a_chord_rolled_in_a_performance():
+    def rolled(tick: int) -> tuple[Note, ...]:
+        return tuple(tap(tick + i * 12, p) for i, p in enumerate(C_CHORD))
+
+    assert strums(rolled(0) + rolled(4 * TPB)) == [(0, 'Q'), (4, 'Q')]
+    # The first and last notes of a slow roll are further apart than each is from the second.
+    slow = tuple(tap(bar * 4 * TPB + i * 45, p) for bar in (1, 2) for i, p in enumerate(C_CHORD))
+    assert len(strums(slow)) == 2
+    # A faster run than 32nd notes over the notes of the chord.
+    arpeggio = tuple(
+        tap(bar * 4 * TPB + i * 40, p) for bar in (0, 1) for i, p in enumerate(C_CHORD * 2)
+    )
+    assert not strums(arpeggio)
+    # The notes of a run of 32nd notes are apart.
+    run = tuple(
+        tap(bar * 4 * TPB + i * TPB // 8, p) for bar in (0, 1) for i, p in enumerate(C_CHORD)
+    )
+    assert not strums(run)
+
+
+def test_ukulele_strums_a_chord_of_four_notes_rolled_as_slowly_as_one_of_three():
+    bars = (0, 4 * TPB)
+    assert (
+        len(strums(tuple(tap(t + i * 38, p) for t in bars for i, p in enumerate((48, *C_CHORD)))))
+        == 2
+    )
+    assert len(strums(tuple(tap(t + i * 57, p) for t in bars for i, p in enumerate(C_CHORD)))) == 2
+
+
+def test_ukulele_strums_a_chord_after_a_grace_note():
+    notes = tuple(n for t in (4, 8) for n in (tap(t * TPB - 40, 71), *chord(t, *C_CHORD)))
+    assert strums(notes) == [(4, 'Q'), (8, 'Q')]
+
+
+def test_ukulele_leaves_out_a_chord_that_a_change_of_shift_splits():
+    # G major moves down to C from beat 8, and its first chord starts just before that beat.
+    first = (tap(8 * TPB - 10, 55), tap(8 * TPB, 59), tap(8 * TPB, 62))
+    notes = first + chord(12, 55, 59, 62) + chord(16, 55, 59, 62)
+    strikes = lyre.strum(
+        song(notes),
+        (n.tick for n in notes),
+        ((0, 0), (8, -7)),
+        TPB,
+        lyre.UKULELE_CHORDS.chords,
+    )
+    assert [(s.tick // TPB, s.key) for s in strikes] == [(12, 'Q'), (16, 'Q')]
+
+
+def test_ukulele_reads_the_chord_after_the_shift():
+    g_major = tuple(tap(i * TPB, p) for i, p in enumerate(G_MAJOR * 2))
+    d_chord = tuple(n for bar in (4, 5) for n in chord(4 * bar, 62, 66, 69))
+    # G major moves to C major by 5, and its D chord to G.
+    assert strums(g_major + d_chord) == [(16, 'T'), (20, 'T')]
+
+
+def test_preview_strums_a_chord_key_on_its_own_track(tmp_path: Path):
+    path = tmp_path / 'out.mid'
+    notes = chord(0, *C_CHORD) + chord(4, *C_CHORD)
+    source = song(notes, ((0, 500_000), (4 * TPB, 1_000_000)))
+    lyre.write_midi(lyre.arrange(source, instrument=lyre.UKULELE_CHORDS), path)
+    singles, strummed = lyre.read_midi(path).parts
+    assert singles.channel != strummed.channel
+    assert singles.program != strummed.program
+    assert [n.pitch for n in singles.notes] == [*C_CHORD, *C_CHORD]
+    # The strings of Q in the order G4 C4 E4 C5, 10 ms apart at either tempo.
+    assert [(n.tick, n.pitch) for n in strummed.notes] == [
+        (0, 67),
+        (9, 60),
+        (19, 64),
+        (28, 72),
+        (4 * TPB, 67),
+        (4 * TPB + 4, 60),
+        (4 * TPB + 9, 64),
+        (4 * TPB + 14, 72),
+    ]
+    # A strum fades in the same time at either tempo.
+    assert [n.end - n.tick for n in strummed.notes] == [144] * 4 + [72] * 4
+
+
+@pytest.mark.parametrize(
+    ('options', 'message'),
+    [
+        (['--ukulele', 'chords', '--hold'], '--hold does not apply'),
+        (['--ukulele', 'notes', '--hold'], '--hold does not apply'),
+        (['--ukulele', 'chords', '--max-keys', '2'], '--max-keys does not apply'),
+        (['--ukulele', 'notes', '--horn'], 'not allowed with'),
+    ],
+)
+def test_cli_rejects_options_without_effect_on_the_ukulele(
+    options: list[str],
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    source = tmp_path / 'in.txt'
+    source.write_text('QWE')
+    monkeypatch.setattr('sys.argv', ['lyre.py', str(source), *options])
+    with pytest.raises(SystemExit):
+        lyre.main()
+    assert message in capsys.readouterr().err
+    monkeypatch.setattr(
+        'sys.argv', ['lyre.py', str(source), '--ukulele', 'notes', '--max-keys', '2']
+    )
+    lyre.main()
+    assert (tmp_path / 'in.ukulele.notes.max2.md').exists()
+
+
 def test_default_chart_path_names_the_options():
     source = Path('dir/song.mid')
-    assert lyre.default_chart_path(source, None, False, False, False, None, None, False) == Path(
+    assert lyre.default_chart_path(source, None, '', False, False, None, None, False) == Path(
         'dir/song.md'
     )
-    assert lyre.default_chart_path(source, 2, True, True, False, (0, 6), (0,), True) == Path(
+    assert lyre.default_chart_path(source, 2, '.horn', True, False, (0, 6), (0,), True) == Path(
         'dir/song.horn.octaves.max2.parts0+6.melody0.human.md'
     )
 
