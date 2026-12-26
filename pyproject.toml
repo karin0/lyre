@@ -33,6 +33,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# Command-line programs that print their results to the terminal.
 "lyre.py" = ["T20"]
 "play.py" = ["T20"]
 "**/tests/*" = ["ANN201", "B018", "INP001", "PLW0108", "PT018", "S101", "SIM105", "T20"]
