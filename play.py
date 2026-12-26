@@ -149,30 +149,32 @@ def play(
 ) -> None:
     '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`.
 
-    A pause releases the held keys, and they stay up after it. It also shows the position. The
-    position and `start` are times in the song at its own tempo, while the clock and START_DELAY
-    count the seconds of playing at `speed`.
+    A pause releases the held keys, and they stay up after it. The position is shown
+    whenever its second changes. It and `start` are times in the song at its own tempo, while the
+    clock and START_DELAY count the seconds of playing at `speed`.
     '''
     length = max(release for _, release, _ in notes)
     clock = start / speed - START_DELAY
     last = time.monotonic()
-    paused = False
+    shown = -1
 
     def wait(at: float, down: set[int]) -> bool:
-        nonlocal clock, last, paused
+        nonlocal clock, last, shown
         while True:
             now = time.monotonic()
             if playing():
                 clock += now - last
-                paused = False
             else:
                 release(down)
-                if not paused:
-                    show(max(start, clock * speed), length)
-                paused = True
             last = now
             if clock >= at:
                 return True
+            if (position := int(max(start, clock * speed))) != shown:
+                show(position, length)
+                shown = position
+                # The legacy Windows console blocks output while text in it is selected. Counting
+                # that time would send all the notes it covers at once.
+                last = time.monotonic()
             time.sleep(min(at - clock, POLL))
 
     if perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait):

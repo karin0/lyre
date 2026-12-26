@@ -79,7 +79,9 @@ The preview MIDI written with `--midi` is named after the chart, such as `song.h
 
 `play.py` sends key presses to the focused window. The game runs on Windows and only accepts them from a process with administrator rights. The keys of a chord go down together. A held key goes up at least `REPRESS_GAP` in `play.py` before its next press, since the game drops a press that follows a release of the same key too closely.
 
-The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. It also shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line that every pause and the end of the song update. `--start 1:23` or `--start 83` starts from that position and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
+The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `--start 1:23` or `--start 83` starts from that time and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
+
+The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. The legacy Windows console stops the playing while text in it is selected, which a click into its window can start. Press Esc there to go on from the same position. Windows Terminal is not affected.
 
 `-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `--start` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
 

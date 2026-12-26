@@ -244,14 +244,33 @@ def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
 
 
 @pytest.mark.usefixtures('sent')
-def test_each_pause_and_the_end_update_the_position_on_one_line(capsys: pytest.CaptureFixture[str]):
-    # Paused before the delay ends, and again after 5.5 s of playing at double speed.
+def test_position_updates_each_second_of_the_song_on_one_line(capsys: pytest.CaptureFixture[str]):
+    # The pause at 1:01 prints no further line.
     def playing() -> bool:
-        now = play.time.monotonic()
-        return not (now < 1 or 7.5 <= now < 9)
+        return not 1.6 <= play.time.monotonic() < 5
 
-    play.play(((60, 60, 'A'), (75, 75, 'S')), playing, start=60, speed=2)
-    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15\r1:15 / 1:15'
+    play.play(((60, 60, 'A'), (63.5, 63.5, 'S')), playing, start=60, speed=2)
+    assert capsys.readouterr().out.split('\r') == [
+        '',
+        '1:00 / 1:03',
+        '1:01 / 1:03',
+        '1:02 / 1:03',
+        '1:03 / 1:03',
+        '1:03 / 1:03',
+    ]
+
+
+def test_blocked_output_pauses_the_song(monkeypatch: pytest.MonkeyPatch, sent: Sent):
+    def show(position: float, _: float) -> None:
+        if position == 2:
+            play.time.sleep(100)
+
+    monkeypatch.setattr(play, 'show', show)
+    play.play(((1, 1, 'A'), (3, 3, 'S'), (4, 4, 'D')), lambda: True)
+    delay = play.START_DELAY
+    assert [t for t, _, down in sent if down] == pytest.approx(
+        [delay + 1, delay + 103, delay + 104], abs=play.POLL
+    )
 
 
 @pytest.mark.parametrize(
