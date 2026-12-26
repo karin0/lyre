@@ -10,6 +10,7 @@ import play
 from lyre import Chart, Note, Part, Song
 
 TPB = 480
+KEY_OF = {p: k for k, p in lyre.LYRE.pitches.items()}
 
 
 def song(notes: tuple[Note, ...], tempos: tuple[tuple[int, int], ...] = ((0, 500_000),)) -> Song:
@@ -21,33 +22,31 @@ def tap(tick: int, pitch: int) -> Note:
 
 
 def chart(
-    events: tuple[tuple[Fraction | int, tuple[tuple[int, Fraction | int], ...]], ...],
+    events: tuple[tuple[Fraction | int, tuple[tuple[str, Fraction | int], ...]], ...],
     tempos: tuple[tuple[Fraction | int, int], ...] = ((0, 500_000),),
 ) -> Chart:
     return Chart(
-        tuple((Fraction(at), tuple((p, Fraction(n)) for p, n in keys)) for at, keys in events),
+        tuple((Fraction(at), tuple((k, Fraction(n)) for k, n in keys)) for at, keys in events),
         tuple((Fraction(at), tempo) for at, tempo in tempos),
         TPB,
         4,
         ((Fraction(0), 0),),
         song(()),
+        lyre.LYRE,
     )
 
 
 def test_key_map_covers_white_keys_c3_to_b5():
-    assert lyre.KEY_OF[48] == 'Z'
-    assert lyre.KEY_OF[60] == 'A'
-    assert lyre.KEY_OF[71] == 'J'
-    assert lyre.KEY_OF[72] == 'Q'
-    assert lyre.KEY_OF[83] == 'U'
-    assert len(lyre.KEY_OF) == 21
+    pitches = lyre.LYRE.pitches
+    assert [pitches[k] for k in 'ZAJQU'] == [48, 60, 71, 72, 83]
+    assert len(pitches) == 21
 
 
 def test_g_major_moves_to_c_major():
     g_major = tuple(tap(i * TPB, p) for i, p in enumerate((55, 57, 59, 60, 62, 64, 66, 67)))
-    assert lyre.choose_transposes(g_major, lyre.skyline(g_major, TPB // 32), lyre.LOWEST, TPB) == (
-        (0, 5),
-    )
+    assert lyre.choose_transposes(
+        g_major, lyre.skyline(g_major, TPB // 32), lyre.LYRE.lowest, TPB
+    ) == ((0, 5),)
 
 
 G_MAJOR = (55, 57, 59, 60, 62, 64, 67, 66)
@@ -63,22 +62,22 @@ def test_key_change_shifts_the_passage_after_it():
     assert text.split('\n')[2] == (
         '120 BPM, 4/4, 480 ticks per beat, transposed +5 semitones, +4 from bar 9 beat 1.'
     )
-    assert lyre.arrange(song(notes)).events[32] == (32, ((60, 0),))
+    assert lyre.arrange(song(notes)).events[32] == (32, (('A', 0),))
 
 
 def test_brief_chromatic_passage_keeps_the_shift():
     pitches = G_MAJOR * 4 + A_FLAT_MAJOR + G_MAJOR * 4
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LOWEST, TPB) == (
+    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB) == (
         (0, 5),
     )
 
 
 def test_out_of_range_is_folded_by_octaves():
-    assert lyre.fold(36, lyre.LOWEST) == 48
-    assert lyre.fold(95, lyre.LOWEST) == 83
-    assert lyre.fold(60, lyre.LOWEST) == 60
-    assert lyre.fold(50, lyre.HORN_LOWEST) == 62
+    assert lyre.fold(36, lyre.LYRE.lowest) == 48
+    assert lyre.fold(95, lyre.LYRE.lowest) == 83
+    assert lyre.fold(60, lyre.LYRE.lowest) == 60
+    assert lyre.fold(50, lyre.HORN.lowest) == 62
 
 
 def test_accidental_takes_the_consonant_neighbour():
@@ -114,7 +113,7 @@ def test_human_chart_shares_one_grid_and_leaves_out_tempo_changes():
 
 def test_preview_midi_matches_chart(tmp_path: Path):
     path = tmp_path / 'out.mid'
-    lyre.write_midi(chart(((0, ((60, 0), (64, 3))), (1, ((60, 0),)), (4, ((72, 0),)))), path)
+    lyre.write_midi(chart(((0, (('A', 0), ('D', 3))), (1, (('A', 0),)), (4, (('Q', 0),)))), path)
     tick = 0
     starts: list[tuple[int, int]] = []
     ends: dict[int, list[int]] = {}
@@ -153,7 +152,7 @@ def test_thin_keeps_the_last_copy_of_a_doubled_tone():
 
 def test_max_keys_caps_every_press():
     notes = tuple(tap(0, p) for p in (48, 52, 55, 60))
-    assert lyre.arrange(song(notes), 2).events == ((0, ((48, 0), (60, 0))),)
+    assert lyre.arrange(song(notes), 2).events == ((0, (('Z', 0), ('A', 0))),)
 
 
 def test_black_keys_outweigh_octave_folds():
@@ -162,7 +161,7 @@ def test_black_keys_outweigh_octave_folds():
     pitches = (50, 52, 55, 59) * 5 + (60, 64, 66, 67, 71)
     g_major = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
     assert lyre.choose_transposes(
-        g_major, lyre.skyline(g_major, TPB // 32), lyre.HORN_LOWEST, TPB
+        g_major, lyre.skyline(g_major, TPB // 32), lyre.HORN.lowest, TPB
     ) == ((0, 17),)
 
 
@@ -176,7 +175,7 @@ def test_horn_folds_the_accompaniment_before_the_melody(length: int):
         for i, top in enumerate(melody)
         for p in (48, 52, 55, top)
     )
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN_LOWEST, TPB) == (
+    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB) == (
         (0, 0),
     )
 
@@ -193,7 +192,7 @@ def test_held_melody_folds_after_the_arpeggio_under_it():
             *(tap(i * TPB + j * TPB // 4, p) for j, p in enumerate((43, 47, 50), 1)),
         )
     )
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LOWEST, TPB) == (
+    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB) == (
         (0, -12),
     )
 
@@ -206,7 +205,7 @@ LOW_THEN_HIGH = (48, 50, 52, 53, 55, 57, 59, 55, 72, 74, 76, 77, 79, 81, 83, 79)
 def test_octaves_move_a_passage_across_the_edge_of_the_range():
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(LOW_THEN_HIGH))
     transposes = lyre.choose_transposes(
-        notes, lyre.skyline(notes, TPB // 32), lyre.HORN_LOWEST, TPB, octaves=True
+        notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB, octaves=True
     )
     assert transposes == ((0, 12), (8, 0))
 
@@ -220,14 +219,14 @@ def test_octaves_charge_a_change_by_two_octaves_twice():
     pitches = around + tuple((24, 26, 28, 29, 31, 33)[i % 6] for i in range(count)) + around
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
     transposes = lyre.choose_transposes(
-        notes, lyre.skyline(notes, TPB // 32), lyre.LOWEST, TPB, octaves=True
+        notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB, octaves=True
     )
     assert transposes == ((0, 0),)
 
 
 def test_without_octaves_a_passage_folds_note_by_note():
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(LOW_THEN_HIGH))
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN_LOWEST, TPB) == (
+    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB) == (
         (0, 0),
     )
 
@@ -237,7 +236,7 @@ def test_bass_folded_above_a_low_melody_is_dropped():
     notes = (tap(0, 62), tap(TPB, 48), tap(TPB, 57), tap(TPB, 64))
     assert (
         lyre.drop_folds(
-            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32
+            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32
         )
         == notes[:2] + notes[3:]
     )
@@ -248,7 +247,7 @@ def test_melody_folded_above_a_chord_tone_is_kept():
     notes = (tap(0, 76), tap(TPB, 48), tap(TPB, 57), tap(TPB, 60))
     assert (
         lyre.drop_folds(
-            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32
+            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32
         )
         == notes
     )
@@ -261,13 +260,13 @@ def test_note_a_fifth_below_the_top_is_dropped_when_folded_above_it():
     close = (tap(0, 71), tap(TPB, 59), tap(TPB, 64))
     assert (
         lyre.drop_folds(
-            far, lyre.skyline(far, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32
+            far, lyre.skyline(far, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32
         )
         == far[:1] + far[2:]
     )
     assert (
         lyre.drop_folds(
-            close, lyre.skyline(close, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32
+            close, lyre.skyline(close, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32
         )
         == close
     )
@@ -278,7 +277,7 @@ def test_part_above_the_chosen_melody_does_not_become_the_previous_melody_note()
     # nearer the A5 than E4 is, but farther from the D4.
     notes = (tap(0, 62), tap(0, 81), tap(TPB, 59), tap(TPB, 64))
     assert (
-        lyre.drop_folds(notes, (notes[0], notes[3]), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+        lyre.drop_folds(notes, (notes[0], notes[3]), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32)
         == notes[:2] + notes[3:]
     )
 
@@ -288,7 +287,7 @@ def test_bass_folded_above_a_held_melody_note_is_dropped():
     notes = (Note(0, 67, TPB), tap(TPB // 2, 57))
     assert (
         lyre.drop_folds(
-            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32
+            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32
         )
         == notes[:1]
     )
@@ -298,7 +297,7 @@ def test_melody_note_a_little_short_of_a_beat_counts_as_held():
     # As above, with the G4 ending 1/32 beat early, as in a recorded performance.
     notes = (Note(0, 67, TPB - TPB // 32), tap(TPB // 2, 57))
     line = lyre.skyline(notes, TPB // 32)
-    kept = lyre.drop_folds(notes, line, ((0, 0),), lyre.HORN_LOWEST, TPB, TPB // 32)
+    kept = lyre.drop_folds(notes, line, ((0, 0),), lyre.HORN.lowest, TPB, TPB // 32)
     assert kept == notes[:1]
 
 
@@ -317,13 +316,13 @@ def test_bass_folded_above_a_short_or_ending_note_is_kept():
     ending = (Note(0, 67, TPB), tap(TPB - tolerance, 57))
     assert (
         lyre.drop_folds(
-            short, lyre.skyline(short, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, tolerance
+            short, lyre.skyline(short, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, tolerance
         )
         == short
     )
     assert (
         lyre.drop_folds(
-            ending, lyre.skyline(ending, TPB // 32), ((0, 0),), lyre.HORN_LOWEST, TPB, tolerance
+            ending, lyre.skyline(ending, TPB // 32), ((0, 0),), lyre.HORN.lowest, TPB, tolerance
         )
         == ending
     )
@@ -337,7 +336,7 @@ def test_note_folded_onto_a_sounding_key_is_dropped():
     notes = (held, tap(TPB // 4, 45), tap(TPB - TPB // 64, 45), tap(TPB, 45))
     assert (
         lyre.drop_folds(
-            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.LOWEST, TPB, tolerance
+            notes, lyre.skyline(notes, TPB // 32), ((0, 0),), lyre.LYRE.lowest, TPB, tolerance
         )
         == notes[:1] + notes[2:]
     )
@@ -348,11 +347,13 @@ def test_notes_compare_with_a_held_melody_note_by_their_source_pitches():
     # E5 above it. A D3 held under a rest, with -12 from beat 1, has an F3 struck above it, which
     # falls to F2 and folds to F3 again, above the D3 as in the source.
     raised = (Note(0, 67, 2 * TPB), tap(TPB, 64))
-    assert lyre.drop_folds(raised, raised[:1], ((0, 0), (1, 12)), lyre.LOWEST, TPB, TPB // 32) == (
-        raised[0],
-    )
+    assert lyre.drop_folds(
+        raised, raised[:1], ((0, 0), (1, 12)), lyre.LYRE.lowest, TPB, TPB // 32
+    ) == (raised[0],)
     kept = (Note(0, 50, 2 * TPB), tap(TPB, 53))
-    assert lyre.drop_folds(kept, kept[:1], ((0, 0), (1, -12)), lyre.LOWEST, TPB, TPB // 32) == (
+    assert lyre.drop_folds(
+        kept, kept[:1], ((0, 0), (1, -12)), lyre.LYRE.lowest, TPB, TPB // 32
+    ) == (
         kept[0],
         Note(TPB, 41, TPB + TPB // 4),
     )
@@ -365,14 +366,14 @@ def test_a_doubled_line_leaving_the_range_keeps_its_lower_octave():
     line += (tap(TPB, 64), tap(TPB, 76))
     rest = (tap(3 * TPB // 2, 48), tap(3 * TPB // 2, 60))
     notes = line + rest
-    kept = lyre.drop_doublings(notes, lyre.skyline(notes, TPB // 32), lyre.LOWEST, TPB)
+    kept = lyre.drop_doublings(notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB)
     assert kept == (line[0], line[2], line[3], line[4], *rest)
 
 
 def test_horn_keeps_every_key_on_the_upper_rows():
     notes = (tap(0, 43), tap(0, 67), tap(TPB, 50))
-    chart = lyre.arrange(song(notes), lowest=lyre.HORN_LOWEST)
-    assert all(p >= lyre.HORN_LOWEST for _, keys in chart.events for p, _ in keys)
+    chart = lyre.arrange(song(notes), instrument=lyre.HORN)
+    assert {k for _, keys in chart.events for k, _ in keys} <= set('ASDFGHJQWERTYU')
 
 
 def test_melody_parts_keep_their_notes_in_the_range():
@@ -384,7 +385,7 @@ def test_melody_parts_keep_their_notes_in_the_range():
 
     def octave(chart: Chart) -> int:
         (_, ((low, _),)), (_, ((high, _),)) = chart.events[:2]
-        return high - low
+        return chart.instrument.pitches[high] - chart.instrument.pitches[low]
 
     assert octave(lyre.arrange(both)) == 0
     assert octave(lyre.arrange(both, melody=(melody,))) == 12
@@ -458,15 +459,18 @@ def test_hold_keeps_keys_down_until_the_note_ends_or_the_key_repeats():
     )
     # C4 holds two beats, C5 is cut by its repeat, and E4 ends within the grid tolerance.
     assert lyre.arrange(song(notes), hold=True).events == (
-        (0, ((60, 2), (72, 1))),
-        (1, ((64, 0), (72, 2))),
+        (0, (('A', 2), ('Q', 1))),
+        (1, (('D', 0), ('Q', 2))),
     )
-    assert lyre.arrange(song(notes)).events == ((0, ((60, 0), (72, 0))), (1, ((64, 0), (72, 0))))
+    assert lyre.arrange(song(notes)).events == (
+        (0, (('A', 0), ('Q', 0))),
+        (1, (('D', 0), ('Q', 0))),
+    )
 
 
 def test_render_writes_releases_and_tempo_changes():
     tempos = ((0, 500_000), (1, 500_000), (Fraction(5, 2), 400_000))
-    text = lyre.render(chart(((0, ((60, 2), (72, 1))), (1, ((72, 0),))), tempos), 't')
+    text = lyre.render(chart(((0, (('A', 2), ('Q', 1))), (1, (('Q', 0),))), tempos), 't')
     assert text.split('```\n')[1] == '(AQ)/(qQ)/a<150> / /\n'
     assert text.split('\n')[2].startswith('120 BPM,')
 
@@ -491,7 +495,7 @@ def loose(text: str) -> list[tuple[Fraction, str]]:
     song = lyre.read_loose(text)
     tpb = song.ticks_per_beat
     assert all(n.end == n.tick for n in song.notes)
-    return [(Fraction(n.tick, tpb), lyre.KEY_OF[n.pitch]) for n in song.notes]
+    return [(Fraction(n.tick, tpb), KEY_OF[n.pitch]) for n in song.notes]
 
 
 def test_loose_key_is_a_sixteenth_at_the_tempo_of_its_delay():

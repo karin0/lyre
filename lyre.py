@@ -7,20 +7,17 @@ import math
 import re
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
 import mido
 
-# White keys C3..B5 in ascending pitch, the whole range of the instrument.
-KEYS = 'ZXCVBNMASDFGHJQWERTYU'
+ROWS = LOWER, MIDDLE, UPPER = 'ZXCVBNM', 'ASDFGHJ', 'QWERTYU'
+KEYS = ''.join(ROWS)  # In ascending pitch on every instrument.
 WHITE = (0, 2, 4, 5, 7, 9, 11)
-LOWEST = 48
-HIGHEST = 83
-HORN_LOWEST = 60  # C4; the horn has only the QWERTYU and ASDFGHJ rows.
-KEY_OF = {LOWEST + 12 * (i // 7) + WHITE[i % 7]: k for i, k in enumerate(KEYS)}
-PITCH_OF = {k: p for p, k in KEY_OF.items()}
+HIGHEST = 83  # B5 on every instrument.
 
 # Roughness of each interval class 0..6 (unison through tritone).
 ROUGHNESS = (0, 1, 0.5, 0.1, 0.1, 0.1, 0.8)
@@ -36,7 +33,6 @@ OCTAVE_CHANGE_COST = 5
 # Semitones below the top note of its onset from which a note is accompaniment, a perfect fifth. A
 # melody running under a chord tone stays closer to it.
 ACCOMPANIMENT_DISTANCE = 7
-LYRE_PROGRAM = 46  # General MIDI orchestral harp, the closest timbre to the lyre.
 BARS_PER_PARAGRAPH = 4
 MIDI_SUFFIXES = ('.mid', '.midi')
 
@@ -51,6 +47,25 @@ LOOSE_TICKS_PER_BEAT = 480
 ASCII_PARENTHESES = str.maketrans(  # Chinese input methods write the full-width ones.
     '\N{FULLWIDTH LEFT PARENTHESIS}\N{FULLWIDTH RIGHT PARENTHESIS}', '()'
 )
+
+
+def row(keys: str, lowest: int) -> dict[str, int]:
+    return {k: lowest + w for k, w in zip(keys, WHITE, strict=True)}
+
+
+@dataclass(frozen=True)
+class Instrument:
+    pitches: Mapping[str, int]  # key -> pitch
+    program: int  # The General MIDI program of the preview.
+
+    @property
+    def lowest(self) -> int:
+        return min(self.pitches.values())
+
+
+HARP = 46  # The closest timbre to the lyre.
+LYRE = Instrument(row(LOWER, 48) | row(MIDDLE, 60) | row(UPPER, 72), HARP)
+HORN = Instrument(row(MIDDLE, 60) | row(UPPER, 72), HARP)
 
 
 @dataclass(frozen=True)
@@ -84,20 +99,21 @@ class Song:
         )
 
 
-# A pitch and the beats its key stays down, 0 for a tap.
-type Key = tuple[int, Fraction]
+# A key and the beats it stays down, 0 for a tap.
+type Press = tuple[str, Fraction]
 
 
 @dataclass(frozen=True)
 class Chart:
     '''Times are in beats of the time signature, on the grid chosen for each beat.'''
 
-    events: tuple[tuple[Fraction, tuple[Key, ...]], ...]  # (time, keys in ascending pitch)
+    events: tuple[tuple[Fraction, tuple[Press, ...]], ...]  # (time, presses in the order of KEYS)
     tempos: tuple[tuple[Fraction, int], ...]  # (time, microseconds per quarter note)
     beat_ticks: int
     beats_per_bar: int
     transposes: tuple[tuple[Fraction, int], ...]  # (time, semitones), from time 0
     song: Song
+    instrument: Instrument
 
 
 def read_midi(path: Path) -> Song:
@@ -171,7 +187,7 @@ def read_loose(text: str) -> Song:
 
     def press(token: str, at: Fraction) -> None:
         tick = round(at * tpb)
-        notes.extend(Note(tick, PITCH_OF[k], tick) for k in token.strip('()'))
+        notes.extend(Note(tick, LYRE.pitches[k], tick) for k in token.strip('()'))
 
     def set_tempo(at: Fraction) -> None:
         tempo = round(4 * note_delay * 1_000_000) if bpm is None else round(60_000_000 / bpm)
@@ -559,7 +575,7 @@ def thin(pitches: tuple[int, ...], max_keys: int) -> tuple[int, ...]:
 def arrange(
     song: Song,
     max_keys: int | None = None,
-    lowest: int = LOWEST,
+    instrument: Instrument = LYRE,
     *,
     hold: bool = False,
     uniform: bool = False,
@@ -573,6 +589,7 @@ def arrange(
     numerator, denominator = song.time_signature
     beat = tpb * 4 // denominator
     tolerance = tpb // 32
+    lowest = instrument.lowest
     line = skyline(tuple(n for p in melody for n in p.notes) or song.notes, tolerance)
     transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves)
 
@@ -595,21 +612,22 @@ def arrange(
         n = divisions.get(b, 1)
         return b + Fraction(round(Fraction(offset * n, beat)), n)
 
+    key_of = {p: k for k, p in instrument.pitches.items()}
     chords: dict[Fraction, dict[int, int]] = {}  # time -> pitch -> latest end tick
     for n in notes:
         ends = chords.setdefault(snap(n.tick), {})
         ends[n.pitch] = max(ends.get(n.pitch, n.end), n.end)
-    events: list[tuple[Fraction, tuple[Key, ...]]] = []
+    events: list[tuple[Fraction, tuple[Press, ...]]] = []
     next_press: dict[int, Fraction] = {}
     for at in sorted(chords, reverse=True):
         ends = chords[at]
-        keys: list[Key] = []
+        presses: list[Press] = []
         for p in thin(tuple(sorted(ends)), max_keys or len(ends)):
             release = snap(ends[p])
             release = min(release, next_press.get(p, release))
-            keys.append((p, max(release - at, Fraction(0)) if hold else Fraction(0)))
+            presses.append((key_of[p], max(release - at, Fraction(0)) if hold else Fraction(0)))
             next_press[p] = at
-        events.append((at, tuple(keys)))
+        events.append((at, tuple(presses)))
     return Chart(
         events=tuple(reversed(events)),
         tempos=tuple((snap(tick), tempo) for tick, tempo in song.tempos),
@@ -617,6 +635,7 @@ def arrange(
         beats_per_bar=numerator,
         transposes=tuple((Fraction(b), k) for b, k in transposes),
         song=song,
+        instrument=instrument,
     )
 
 
@@ -632,12 +651,12 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
     are left out.
     '''
     presses: dict[Fraction, str] = {}
-    releases: dict[Fraction, list[int]] = {}
+    releases: dict[Fraction, list[str]] = {}
     for at, keys in chart.events:
-        presses[at] = ''.join(KEY_OF[p] for p, _ in keys)
-        for p, length in keys:
+        presses[at] = ''.join(k for k, _ in keys)
+        for k, length in keys:
             if length:
-                releases.setdefault(at + length, []).append(p)
+                releases.setdefault(at + length, []).append(k)
     tempos = sorted(dict(chart.tempos).items())  # The last tempo at one time wins.
     start = bpm(tempos[0][1])
     markers: dict[Fraction, str] = {}
@@ -651,7 +670,7 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
         beats.setdefault(math.floor(at), []).append(at - math.floor(at))
 
     def cell(at: Fraction) -> str:
-        keys = ''.join(KEY_OF[p].lower() for p in sorted(releases.get(at, ())))
+        keys = ''.join(sorted(releases.get(at, ()), key=KEYS.index)).lower()
         keys += presses.get(at, '')
         return markers.get(at, '') + (f'({keys})' if len(keys) > 1 else keys or ' ')
 
@@ -685,7 +704,7 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
 
 
 def write_midi(chart: Chart, path: Path) -> None:
-    '''Render the chart as a harp track on the original tempo map.
+    '''Render the chart as one track on the original tempo map.
 
     A held key sounds until its release, a tapped one rings for a quarter note.
     '''
@@ -693,8 +712,8 @@ def write_midi(chart: Chart, path: Path) -> None:
     ring = song.ticks_per_beat
     starts: dict[int, list[tuple[int, int]]] = {}  # pitch -> (tick, held ticks)
     for at, keys in chart.events:
-        for p, length in keys:
-            starts.setdefault(p, []).append(
+        for k, length in keys:
+            starts.setdefault(chart.instrument.pitches[k], []).append(
                 (round(at * chart.beat_ticks), round(length * chart.beat_ticks))
             )
 
@@ -705,7 +724,7 @@ def write_midi(chart: Chart, path: Path) -> None:
     events.append(
         (0, 0, mido.MetaMessage('time_signature', numerator=numerator, denominator=denominator))
     )
-    events.append((0, 0, mido.Message('program_change', program=LYRE_PROGRAM)))
+    events.append((0, 0, mido.Message('program_change', program=chart.instrument.program)))
     for pitch, presses in starts.items():
         for (start, held), following in zip(presses, [*presses[1:], None], strict=True):
             end = start + (held or ring)
@@ -820,11 +839,10 @@ def main() -> None:
     human: bool = args.human
     if human and args.hold:
         parser.error('--hold does not apply to --human')
-    lowest = HORN_LOWEST if args.horn else LOWEST
     chart = arrange(
         song,
         args.max_keys,
-        lowest,
+        HORN if args.horn else LYRE,
         hold=args.hold,
         uniform=human,
         octaves=args.octaves,
