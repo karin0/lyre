@@ -332,7 +332,7 @@ def start_at(monkeypatch: pytest.MonkeyPatch, chart: Path, start: str) -> None:
     keys = ('A   /' + '    /' * 4) + 'S  D/'
     text = f'100 BPM, 4/4, transposed +0 semitones.\n```\n{keys}\n```\n'
     chart.write_text(text, encoding='utf-8')
-    monkeypatch.setattr('sys.argv', ['play.py', str(chart), '--start', start])
+    monkeypatch.setattr('sys.argv', ['play.py', str(chart), '--from', start])
     monkeypatch.setattr(play, 'scroll_lock', lambda: True)
     monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
     play.main()
@@ -351,7 +351,7 @@ def test_start_after_the_last_note_is_rejected(
 ):
     with pytest.raises(SystemExit):
         start_at(monkeypatch, tmp_path / 'song.md', '4')
-    assert 'no notes from --start on' in capsys.readouterr().err
+    assert 'no notes at or after --from' in capsys.readouterr().err
 
 
 def hook_events(monkeypatch: pytest.MonkeyPatch, events: tuple[Event, ...]) -> None:

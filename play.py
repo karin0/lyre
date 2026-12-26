@@ -251,7 +251,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('chart', type=Path)
     parser.add_argument(
-        '--start',
+        '-f',
+        '--from',
+        dest='start',
         type=timestamp,
         default=0,
         help='start at this time of the song at its own tempo, such as 1:23 or 83',
@@ -269,7 +271,7 @@ def main() -> None:
         note for note in parse_chart(chart.read_text(encoding='utf-8')) if note[0] >= args.start
     )
     if not notes:
-        parser.error('the chart has no notes from --start on')
+        parser.error('the chart has no notes at or after --from')
     length = max(release for _, release, _ in notes)
     with display(length) as show:
         if args.step:

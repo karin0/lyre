@@ -14,7 +14,7 @@ uv run lyre.py copy.sh                              # reads a community chart, w
 uv run lyre.py song.mid --parts 0 5                 # writes song.parts0+5.md
 uv run lyre.py song.mid --melody 0                  # writes song.melody0.md
 uv run play.py song.md                              # plays song.md in the focused window
-uv run play.py song.md --start 1:23                 # plays song.md from 1:23
+uv run play.py song.md -f 1:23                      # plays song.md from 1:23
 ./check.sh                                          # ruff, pyright, pytest
 ```
 
@@ -79,11 +79,11 @@ The preview MIDI written with `--midi` is named after the chart, such as `song.h
 
 `play.py` sends key presses to the focused window. The game runs on Windows and only accepts them from a process with administrator rights. The keys of a chord go down together. A held key goes up at least `REPRESS_GAP` in `play.py` before its next press, since the game drops a press that follows a release of the same key too closely.
 
-The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `--start 1:23` or `--start 83` starts from that time and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
+The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `-f`, or `--from`, starts from a time such as `1:23` or `83` and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
 
 The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. In the legacy Windows console, a click into the window can start a text selection, which freezes this line until Esc is pressed there, while the song goes on. `play.py` then also waits for the Esc before it exits.
 
-`-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `--start` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
+`-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `-f` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
 
 With `-k`, each press of `K`, `,` or space sends the next key or chord after the releases before it, `REPRESS_GAP` later where it repeats a key released just then, rests are skipped, `` ` `` quits, and Scroll Lock has no effect. While it waits for a trigger, it shows the position of the latest press. The releases after the last press need one more trigger.
 
