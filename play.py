@@ -6,9 +6,11 @@ import itertools
 import math
 import queue
 import re
+import threading
 import time
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import keyboard
@@ -139,21 +141,42 @@ def minutes(seconds: float) -> str:
     return f'{int(seconds) // 60}:{int(seconds) % 60:02}'
 
 
-def show(position: float, length: float) -> None:
-    '''Print the position in the song over the one shown before.'''
-    print(f'\r{minutes(position)} / {minutes(length)}', end='', flush=True)
+@contextmanager
+def display(length: float) -> Generator[Callable[[float], None]]:
+    '''Give a function that shows a position in the song over the one before, on one line.
+
+    The legacy Windows console blocks output while text in it is selected, so a thread of its own
+    prints the positions, and the keys go on.
+    '''
+    positions: queue.SimpleQueue[float | None] = queue.SimpleQueue()
+
+    def run() -> None:
+        while (position := positions.get()) is not None:
+            print(f'\r{minutes(position)} / {minutes(length)}', end='', flush=True)
+        print()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        yield positions.put
+    finally:
+        positions.put(None)
+        thread.join()
 
 
 def play(
-    notes: tuple[Note, ...], playing: Callable[[], bool], start: float = 0, speed: float = 1
-) -> None:
+    notes: tuple[Note, ...],
+    playing: Callable[[], bool],
+    show: Callable[[float], None],
+    start: float = 0,
+    speed: float = 1,
+) -> bool:
     '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`.
 
-    A pause releases the held keys, and they stay up after it. The position is shown
+    A pause releases the held keys, and they stay up after it. `show` gets the position
     whenever its second changes. It and `start` are times in the song at its own tempo, while the
     clock and START_DELAY count the seconds of playing at `speed`.
     '''
-    length = max(release for _, release, _ in notes)
     clock = start / speed - START_DELAY
     last = time.monotonic()
     shown = -1
@@ -170,23 +193,19 @@ def play(
             if clock >= at:
                 return True
             if (position := int(max(start, clock * speed))) != shown:
-                show(position, length)
+                show(position)
                 shown = position
-                # The legacy Windows console blocks output while text in it is selected. Counting
-                # that time would send all the notes it covers at once.
-                last = time.monotonic()
             time.sleep(min(at - clock, POLL))
 
-    if perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait):
-        show(length, length)
+    return perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
 
 
-def step(notes: tuple[Note, ...], start: float = 0) -> None:
+def step(notes: tuple[Note, ...], show: Callable[[float], None], start: float = 0) -> bool:
     '''Advance to the next press on each trigger key, ignoring the key repeat of a held trigger.
 
     Releases between two presses are sent with the later press, and those after the last
-    press on one more trigger. The position of the latest press, or `start` before the first, is
-    shown while waiting for a trigger, after the keys are sent, so printing cannot delay them.
+    press on one more trigger. While waiting for a trigger, `show` gets the position of the latest
+    press, or `start` before the first. The result tells whether the song was played to its end.
     '''
     downs: queue.SimpleQueue[str] = queue.SimpleQueue()
     held: set[int] = set()
@@ -200,22 +219,20 @@ def step(notes: tuple[Note, ...], start: float = 0) -> None:
             downs.put((event.name or '').lower())
 
     keyboard.hook(on_event)
-    length = max(release for _, release, _ in notes)
     presses = iter(sorted({press for press, _, _ in notes}))
     reached = -math.inf
 
     def wait(at: float, _: set[int]) -> bool:
         nonlocal reached
         while at > reached:
-            show(max(start, reached), length)
+            show(max(start, reached))
             while (name := downs.get()) not in TRIGGERS:
                 if name == QUIT:
                     return False
             reached = next(presses, math.inf)
         return True
 
-    if perform(notes, wait):
-        show(length, length)
+    return perform(notes, wait)
 
 
 def positive(value: str) -> float:
@@ -253,15 +270,16 @@ def main() -> None:
     )
     if not notes:
         parser.error('the chart has no notes from --start on')
-    try:
+    length = max(release for _, release, _ in notes)
+    with display(length) as show:
         if args.step:
-            step(notes, args.start)
+            finished = step(notes, show, args.start)
         else:
-            play(notes, scroll_lock, args.start, args.speed)
+            finished = play(notes, scroll_lock, show, args.start, args.speed)
             if scroll_lock():
                 toggle_scroll_lock()
-    finally:
-        print()  # Ends the line of the position.
+        if finished:
+            show(length)
 
 
 if __name__ == '__main__':

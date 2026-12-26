@@ -81,7 +81,7 @@ The preview MIDI written with `--midi` is named after the chart, such as `song.h
 
 The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `--start 1:23` or `--start 83` starts from that time and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
 
-The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. The legacy Windows console stops the playing while text in it is selected, which a click into its window can start. Press Esc there to go on from the same position. Windows Terminal is not affected.
+The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. In the legacy Windows console, a click into the window can start a text selection, which freezes this line until Esc is pressed there, while the song goes on. `play.py` then also waits for the Esc before it exits.
 
 `-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `--start` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
 

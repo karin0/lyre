@@ -1,4 +1,6 @@
 import argparse
+import io
+import threading
 
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +22,10 @@ def scan_codes_are_key_names(monkeypatch: pytest.MonkeyPatch) -> None:
         return (key,)
 
     monkeypatch.setattr(play.keyboard, 'key_to_scan_codes', resolve)
+
+
+def ignore(_: object) -> None:
+    pass
 
 
 def check(notes: tuple[play.Note, ...], expected: tuple[tuple[float, str], ...]) -> None:
@@ -165,7 +171,7 @@ def test_play_clock_stops_while_paused_and_the_pause_releases_held_keys(
     monkeypatch.setattr(play.keyboard, 'release', release)
     # Paused from 1.5 s to 3.5 s, so the note at 1 s of play time sounds at 4 s, and Q held
     # until 2 s of play time goes up at the pause.
-    play.play(((0, 2, 'Q'), (1, 1, 'A')), lambda: not 1.5 <= now < 3.5)
+    play.play(((0, 2, 'Q'), (1, 1, 'A')), lambda: not 1.5 <= now < 3.5, ignore)
     assert [(k, down) for _, k, down in sent] == [
         ('q', True),
         ('q', False),
@@ -186,9 +192,6 @@ def test_song_played_to_its_end_turns_scroll_lock_off(
     def sleep(seconds: float) -> None:
         nonlocal now
         now += seconds
-
-    def ignore(_: str) -> None:
-        pass
 
     monkeypatch.setattr('sys.argv', ['play.py', str(chart)])
     monkeypatch.setattr(play, 'scroll_lock', lambda: True)
@@ -230,7 +233,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
 
 def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
     # At double speed from 2 s, the note at 3 s sounds half a second after the delay.
-    play.play(((2, 2, 'A'), (3, 5, 'S')), lambda: True, start=2, speed=2)
+    play.play(((2, 2, 'A'), (3, 5, 'S')), lambda: True, ignore, start=2, speed=2)
     delay = play.START_DELAY
     assert [(key, down) for _, key, down in sent] == [
         ('a', True),
@@ -244,33 +247,71 @@ def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
 
 
 @pytest.mark.usefixtures('sent')
-def test_position_updates_each_second_of_the_song_on_one_line(capsys: pytest.CaptureFixture[str]):
-    # The pause at 1:01 prints no further line.
+def test_position_updates_each_second_of_the_song():
+    # The pause at 61 s shows no further position.
     def playing() -> bool:
         return not 1.6 <= play.time.monotonic() < 5
 
-    play.play(((60, 60, 'A'), (63.5, 63.5, 'S')), playing, start=60, speed=2)
-    assert capsys.readouterr().out.split('\r') == [
-        '',
-        '1:00 / 1:03',
-        '1:01 / 1:03',
-        '1:02 / 1:03',
-        '1:03 / 1:03',
-        '1:03 / 1:03',
-    ]
+    shown: list[float] = []
+    notes = ((60, 60, 'A'), (63.5, 63.5, 'S'))
+    assert play.play(notes, playing, shown.append, start=60, speed=2)
+    assert shown == [60, 61, 62, 63]
 
 
-def test_blocked_output_pauses_the_song(monkeypatch: pytest.MonkeyPatch, sent: Sent):
-    def show(position: float, _: float) -> None:
-        if position == 2:
-            play.time.sleep(100)
+def test_display_updates_one_line(capsys: pytest.CaptureFixture[str]):
+    with play.display(75.5) as show:
+        show(0)
+        show(62)
+    assert capsys.readouterr().out == '\r0:00 / 1:15\r1:02 / 1:15\n'
 
-    monkeypatch.setattr(play, 'show', show)
-    play.play(((1, 1, 'A'), (3, 3, 'S'), (4, 4, 'D')), lambda: True)
-    delay = play.START_DELAY
-    assert [t for t, _, down in sent if down] == pytest.approx(
-        [delay + 1, delay + 103, delay + 104], abs=play.POLL
-    )
+
+def test_blocked_console_does_not_hold_up_the_player(monkeypatch: pytest.MonkeyPatch):
+    unblocked = threading.Event()
+    written: list[str] = []
+
+    class Console(io.StringIO):
+        def write(self, text: str) -> int:
+            assert unblocked.wait(5)
+            written.append(text)
+            return len(text)
+
+    monkeypatch.setattr('sys.stdout', Console())
+    with play.display(9) as show:
+        show(1)
+        show(2)
+        assert not written
+        unblocked.set()
+    assert ''.join(written) == '\r0:01 / 0:09\r0:02 / 0:09\n'
+
+
+def play_chart(monkeypatch: pytest.MonkeyPatch, chart: Path, *options: str) -> None:
+    chart.write_text('60 BPM, 4/4, transposed +0 semitones.\n```\nA/S/D/\n```\n', encoding='utf-8')
+    monkeypatch.setattr('sys.argv', ['play.py', str(chart), *options])
+    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
+    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
+    play.main()
+
+
+@pytest.mark.usefixtures('sent')
+def test_finished_song_shows_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    play_chart(monkeypatch, tmp_path / 'song.md')
+    assert capsys.readouterr().out == '\r0:00 / 0:02\r0:01 / 0:02\r0:02 / 0:02\n'
+
+
+@pytest.mark.usefixtures('sent')
+@pytest.mark.parametrize(('triggers', 'last'), [(2, '0:01 / 0:02\n'), (3, '0:02 / 0:02\n')])
+def test_stepping_shows_the_end_only_after_the_last_note(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    triggers: int,
+    last: str,
+):
+    hook_events(monkeypatch, (K_DOWN, K_UP) * triggers)
+    play_chart(monkeypatch, tmp_path / 'song.md', '-k')
+    assert capsys.readouterr().out.split('\r')[-1] == last
 
 
 @pytest.mark.parametrize(
@@ -313,19 +354,24 @@ def test_start_after_the_last_note_is_rejected(
     assert 'no notes from --start on' in capsys.readouterr().err
 
 
-def step_with(
-    monkeypatch: pytest.MonkeyPatch,
-    notes: tuple[play.Note, ...],
-    events: tuple[Event, ...],
-    start: float = 0,
-) -> None:
+def hook_events(monkeypatch: pytest.MonkeyPatch, events: tuple[Event, ...]) -> None:
     def hook(callback: Callable[[KeyboardEvent], None]) -> None:
         # Quitting after the events ends a player that missed one.
         for event_type, code, name in (*events, QUIT):
             callback(KeyboardEvent(event_type, code, name))
 
     monkeypatch.setattr(play.keyboard, 'hook', hook)
-    play.step(notes, start)
+
+
+def step_with(
+    monkeypatch: pytest.MonkeyPatch,
+    notes: tuple[play.Note, ...],
+    events: tuple[Event, ...],
+    show: Callable[[float], None] = ignore,
+    start: float = 0,
+) -> None:
+    hook_events(monkeypatch, events)
+    play.step(notes, show, start)
 
 
 K_DOWN: Event = ('down', 37, 'k')
@@ -352,43 +398,11 @@ def test_step_keeps_the_gap_before_a_repeated_key(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.usefixtures('sent')
-def test_step_shows_the_position_of_the_latest_press(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
+def test_step_shows_the_position_of_the_latest_press(monkeypatch: pytest.MonkeyPatch):
+    shown: list[float] = []
     notes = ((62, 62, 'A'), (64.5, 64.5, 'S'), (70, 75, 'D'))
-    step_with(monkeypatch, notes, (K_DOWN, K_UP) * 3, start=60)
-    assert capsys.readouterr().out.split('\r') == [
-        '',
-        '1:00 / 1:15',
-        '1:02 / 1:15',
-        '1:04 / 1:15',
-        '1:10 / 1:15',
-    ]
-
-
-@pytest.mark.usefixtures('sent')
-@pytest.mark.parametrize(('triggers', 'last'), [(1, '0:01 / 0:02'), (2, '0:02 / 0:02')])
-def test_step_shows_the_end_only_after_the_last_note(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    triggers: int,
-    last: str,
-):
-    step_with(monkeypatch, ((1, 1, 'A'), (2, 2, 'S')), (K_DOWN, K_UP) * triggers)
-    assert capsys.readouterr().out.split('\r')[-1] == last
-
-
-def test_step_sends_the_keys_before_showing_their_position(
-    monkeypatch: pytest.MonkeyPatch, sent: Sent
-):
-    presses_shown: list[tuple[float, int]] = []
-
-    def show(position: float, _: float) -> None:
-        presses_shown.append((position, sum(down for _, _, down in sent)))
-
-    monkeypatch.setattr(play, 'show', show)
-    step_with(monkeypatch, ((1, 1, 'A'), (2, 2, 'S')), (K_DOWN,))
-    assert presses_shown == [(0, 0), (1, 1)]
+    step_with(monkeypatch, notes, (K_DOWN, K_UP) * 3, shown.append, start=60)
+    assert shown == [60, 62, 64.5, 70]
 
 
 def test_step_ignores_the_repeat_of_a_held_trigger(monkeypatch: pytest.MonkeyPatch, sent: Sent):
