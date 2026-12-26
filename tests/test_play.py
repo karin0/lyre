@@ -56,11 +56,6 @@ def test_chart_holds_and_tempo_changes_survive_rendering():
     )
 
 
-def test_speed_multiplies_every_tempo():
-    text = '120 BPM, 4/4, transposed +0 semitones.\n```\nA/<240>B/C/\n```\n'
-    check(play.parse_chart(text, 2), ((0, 'A'), (0.25, 'B'), (0.375, 'C')))
-
-
 @pytest.mark.parametrize('value', ['0', '-1', 'nan', 'inf'])
 def test_speed_must_be_positive_and_finite(value: str):
     assert play.positive('1.25') == 1.25
@@ -231,6 +226,72 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
     monkeypatch.setattr(play.keyboard, 'press', press)
     monkeypatch.setattr(play.keyboard, 'release', release)
     return keys
+
+
+def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
+    # At double speed from 2 s, the note at 3 s sounds half a second after the delay.
+    play.play(((2, 2, 'A'), (3, 5, 'S')), lambda: True, start=2, speed=2)
+    delay = play.START_DELAY
+    assert [(key, down) for _, key, down in sent] == [
+        ('a', True),
+        ('a', False),
+        ('s', True),
+        ('s', False),
+    ]
+    assert [t for t, _, _ in sent] == pytest.approx(
+        [delay, delay, delay + 0.5, delay + 1.5], abs=play.POLL
+    )
+
+
+@pytest.mark.usefixtures('sent')
+def test_each_pause_updates_the_position_on_one_line(capsys: pytest.CaptureFixture[str]):
+    # Paused before the delay ends, and again after 5.5 s of playing at double speed.
+    def playing() -> bool:
+        now = play.time.monotonic()
+        return not (now < 1 or 7.5 <= now < 9)
+
+    play.play(((60, 60, 'A'), (75, 75, 'S')), playing, start=60, speed=2)
+    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15\n'
+
+
+@pytest.mark.parametrize(
+    ('value', 'seconds'), [('83', 83), ('1:23', 83), ('1:02.5', 62.5), ('0', 0)]
+)
+def test_start_takes_minutes_or_seconds(value: str, seconds: float):
+    assert play.timestamp(value) == seconds
+
+
+@pytest.mark.parametrize('value', ['-1', 'nan', 'inf', '1:', ':5', '1:2:3', ''])
+def test_malformed_start_is_rejected(value: str):
+    with pytest.raises(argparse.ArgumentTypeError, match='is not a time'):
+        play.timestamp(value)
+
+
+def start_at(monkeypatch: pytest.MonkeyPatch, chart: Path, start: str) -> None:
+    # A slot is 0.15 s, so S is on 3 s, and the summed slots end just below it.
+    keys = ('A   /' + '    /' * 4) + 'S  D/'
+    text = f'100 BPM, 4/4, transposed +0 semitones.\n```\n{keys}\n```\n'
+    chart.write_text(text, encoding='utf-8')
+    monkeypatch.setattr('sys.argv', ['play.py', str(chart), '--start', start])
+    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
+    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
+    play.main()
+
+
+def test_start_keeps_the_note_on_it_and_drops_the_earlier_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent
+):
+    start_at(monkeypatch, tmp_path / 'song.md', '0:03')
+    assert [key for _, key, down in sent if down] == ['s', 'd']
+    assert sent[0][0] == pytest.approx(play.START_DELAY, abs=play.POLL)
+
+
+def test_start_after_the_last_note_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with pytest.raises(SystemExit):
+        start_at(monkeypatch, tmp_path / 'song.md', '4')
+    assert 'no notes from --start on' in capsys.readouterr().err
 
 
 def step_with(

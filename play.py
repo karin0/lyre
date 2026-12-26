@@ -13,10 +13,12 @@ from pathlib import Path
 
 import keyboard
 
-# Press and release in seconds from the start, and the key. A tap releases where it presses.
+# Press and release in seconds from the start of the song, and the key. A tap releases where it
+# presses.
 type Note = tuple[float, float, str]
 
 HEADER = re.compile(r'([\d.]+) BPM, \d+/(\d+)')
+TIMESTAMP = re.compile(r'(?:(\d{1,3}):)?(\d{1,5}(?:\.\d+)?)')
 TOKEN = re.compile(r'<([\d.]+)>|\(([A-Za-z]+)\)|([A-Za-z ])')
 START_DELAY = 1  # Time to switch to the game window.
 # The game reads keys once a frame and drops a press that follows a release of the same key
@@ -30,12 +32,11 @@ SCROLL_SCAN = 0x46
 KEYEVENTF_KEYUP = 0x2
 
 
-def parse_chart(text: str, speed: float = 1) -> tuple[Note, ...]:
+def parse_chart(text: str) -> tuple[Note, ...]:
     '''Time the notes of a chart written by lyre.py from its header tempo and tempo markers.
 
-    Every tempo is multiplied by `speed`, and each beat is split evenly among its slots. A
-    lowercase key releases the key pressed before it, and a key pressed with no release before
-    its next press is a tap.
+    Each beat is split evenly among its slots. A lowercase key releases the key pressed before
+    it, and a key pressed with no release before its next press is a tap.
     '''
     header = HEADER.search(text)
     if header is None:
@@ -60,7 +61,7 @@ def parse_chart(text: str, speed: float = 1) -> tuple[Note, ...]:
                     notes[i] = (notes[i][0], now, key.upper())
                 else:
                     raise ValueError(f'{key.upper()} released without a press')
-            now += 60 / (bpm * speed) * quarters_per_beat / slots
+            now += 60 / bpm * quarters_per_beat / slots
     return tuple(notes)
 
 
@@ -131,28 +132,46 @@ def toggle_scroll_lock() -> None:
     user32.keybd_event(VK_SCROLL, SCROLL_SCAN, KEYEVENTF_KEYUP, 0)
 
 
-def play(notes: tuple[Note, ...], playing: Callable[[], bool]) -> None:
-    '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before 0.
+def minutes(seconds: float) -> str:
+    return f'{int(seconds) // 60}:{int(seconds) % 60:02}'
 
-    A pause releases the held keys, and they stay up after it.
+
+def play(
+    notes: tuple[Note, ...], playing: Callable[[], bool], start: float = 0, speed: float = 1
+) -> None:
+    '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`.
+
+    A pause releases the held keys, and they stay up after it. It also prints the position over
+    that of the previous pause. The position and `start` are times in the song at its own tempo,
+    while the clock and START_DELAY count the seconds of playing at `speed`.
     '''
-    clock = -START_DELAY
+    total = minutes(max(release for _, release, _ in notes))
+    clock = start / speed - START_DELAY
     last = time.monotonic()
+    paused = False
 
     def wait(at: float, down: set[int]) -> bool:
-        nonlocal clock, last
+        nonlocal clock, last, paused
         while True:
             now = time.monotonic()
             if playing():
                 clock += now - last
+                paused = False
             else:
                 release(down)
+                if not paused:
+                    position = minutes(max(start, clock * speed))
+                    print(f'\r{position} / {total}', end='', flush=True)
+                paused = True
             last = now
             if clock >= at:
                 return True
             time.sleep(min(at - clock, POLL))
 
-    perform(notes, wait)
+    try:
+        perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
+    finally:
+        print()
 
 
 def step(notes: tuple[Note, ...]) -> None:
@@ -194,9 +213,21 @@ def positive(value: str) -> float:
     return number
 
 
+def timestamp(value: str) -> float:
+    if (match := TIMESTAMP.fullmatch(value)) is None:
+        raise argparse.ArgumentTypeError(f'{value} is not a time such as 1:23 or 83')
+    return int(match[1] or 0) * 60 + float(match[2])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('chart', type=Path)
+    parser.add_argument(
+        '--start',
+        type=timestamp,
+        default=0,
+        help='start at this time of the song at its own tempo, such as 1:23 or 83',
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         '-k', '--step', action='store_true', help='press on each K, comma or space; ` quits'
@@ -206,11 +237,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     chart: Path = args.chart
-    notes = parse_chart(chart.read_text(encoding='utf-8'), args.speed)
+    notes = tuple(
+        note
+        for note in parse_chart(chart.read_text(encoding='utf-8'))
+        # The summed slot lengths can put a note on 3 s at 2.9999999999999996 s.
+        if round(note[0], 3) >= args.start
+    )
+    if not notes:
+        parser.error('the chart has no notes from --start on')
     if args.step:
         step(notes)
     else:
-        play(notes, scroll_lock)
+        play(notes, scroll_lock, args.start, args.speed)
         if scroll_lock():
             toggle_scroll_lock()
 
