@@ -83,6 +83,6 @@ The song plays while Scroll Lock is on and pauses while it is off, and it starts
 
 `-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `--start` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
 
-With `-k`, each press of `K`, `,` or space sends the next key or chord after the releases before it, `REPRESS_GAP` later where it repeats a key released just then, rests are skipped, `` ` `` quits, and Scroll Lock has no effect, so no position is shown. The releases after the last press need one more trigger.
+With `-k`, each press of `K`, `,` or space sends the next key or chord after the releases before it, `REPRESS_GAP` later where it repeats a key released just then, rests are skipped, `` ` `` quits, and Scroll Lock has no effect. While it waits for a trigger, it shows the position of the latest press. The releases after the last press need one more trigger.
 
 Keys still down are released when playing stops.

@@ -251,7 +251,7 @@ def test_each_pause_updates_the_position_on_one_line(capsys: pytest.CaptureFixtu
         return not (now < 1 or 7.5 <= now < 9)
 
     play.play(((60, 60, 'A'), (75, 75, 'S')), playing, start=60, speed=2)
-    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15\n'
+    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15'
 
 
 @pytest.mark.parametrize(
@@ -298,6 +298,7 @@ def step_with(
     monkeypatch: pytest.MonkeyPatch,
     notes: tuple[play.Note, ...],
     events: tuple[Event, ...],
+    start: float = 0,
 ) -> None:
     def hook(callback: Callable[[KeyboardEvent], None]) -> None:
         # Quitting after the events ends a player that missed one.
@@ -305,7 +306,7 @@ def step_with(
             callback(KeyboardEvent(event_type, code, name))
 
     monkeypatch.setattr(play.keyboard, 'hook', hook)
-    play.step(notes)
+    play.step(notes, start)
 
 
 K_DOWN: Event = ('down', 37, 'k')
@@ -329,6 +330,34 @@ def test_step_keeps_the_gap_before_a_repeated_key(monkeypatch: pytest.MonkeyPatc
         (gap, 'a', True),
         (gap, 'a', False),
     ]
+
+
+@pytest.mark.usefixtures('sent')
+def test_step_shows_the_position_of_the_latest_press(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    notes = ((62, 62, 'A'), (64.5, 64.5, 'S'), (70, 75, 'D'))
+    step_with(monkeypatch, notes, (K_DOWN, K_UP) * 3, start=60)
+    assert capsys.readouterr().out.split('\r') == [
+        '',
+        '1:00 / 1:15',
+        '1:02 / 1:15',
+        '1:04 / 1:15',
+        '1:10 / 1:15',
+    ]
+
+
+def test_step_sends_the_keys_before_showing_their_position(
+    monkeypatch: pytest.MonkeyPatch, sent: Sent
+):
+    presses_shown: list[tuple[float, int]] = []
+
+    def show(position: float, _: float) -> None:
+        presses_shown.append((position, sum(down for _, _, down in sent)))
+
+    monkeypatch.setattr(play, 'show', show)
+    step_with(monkeypatch, ((1, 1, 'A'), (2, 2, 'S')), (K_DOWN,))
+    assert presses_shown == [(0, 0), (1, 1)]
 
 
 def test_step_ignores_the_repeat_of_a_held_trigger(monkeypatch: pytest.MonkeyPatch, sent: Sent):

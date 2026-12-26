@@ -53,12 +53,14 @@ def parse_chart(text: str) -> tuple[Note, ...]:
             if marker:
                 bpm = float(marker)
                 continue
+            # The sum of slot lengths can miss a whole second by a rounding error.
+            at = round(now, 6)
             for key in chord or single.strip():
                 if key.isupper():
                     held[key] = len(notes)
-                    notes.append((now, now, key))
+                    notes.append((at, at, key))
                 elif (i := held.pop(key.upper(), None)) is not None:
-                    notes[i] = (notes[i][0], now, key.upper())
+                    notes[i] = (notes[i][0], at, key.upper())
                 else:
                     raise ValueError(f'{key.upper()} released without a press')
             now += 60 / bpm * quarters_per_beat / slots
@@ -136,16 +138,21 @@ def minutes(seconds: float) -> str:
     return f'{int(seconds) // 60}:{int(seconds) % 60:02}'
 
 
+def show(position: float, length: float) -> None:
+    '''Print the position in the song over the one shown before.'''
+    print(f'\r{minutes(position)} / {minutes(length)}', end='', flush=True)
+
+
 def play(
     notes: tuple[Note, ...], playing: Callable[[], bool], start: float = 0, speed: float = 1
 ) -> None:
     '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`.
 
-    A pause releases the held keys, and they stay up after it. It also prints the position over
-    that of the previous pause. The position and `start` are times in the song at its own tempo,
-    while the clock and START_DELAY count the seconds of playing at `speed`.
+    A pause releases the held keys, and they stay up after it. It also shows the position. The
+    position and `start` are times in the song at its own tempo, while the clock and START_DELAY
+    count the seconds of playing at `speed`.
     '''
-    total = minutes(max(release for _, release, _ in notes))
+    length = max(release for _, release, _ in notes)
     clock = start / speed - START_DELAY
     last = time.monotonic()
     paused = False
@@ -160,25 +167,22 @@ def play(
             else:
                 release(down)
                 if not paused:
-                    position = minutes(max(start, clock * speed))
-                    print(f'\r{position} / {total}', end='', flush=True)
+                    show(max(start, clock * speed), length)
                 paused = True
             last = now
             if clock >= at:
                 return True
             time.sleep(min(at - clock, POLL))
 
-    try:
-        perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
-    finally:
-        print()
+    perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
 
 
-def step(notes: tuple[Note, ...]) -> None:
+def step(notes: tuple[Note, ...], start: float = 0) -> None:
     '''Advance to the next press on each trigger key, ignoring the key repeat of a held trigger.
 
     Releases between two presses are sent with the later press, and those after the last
-    press on one more trigger.
+    press on one more trigger. The position of the latest press, or `start` before the first, is
+    shown while waiting for a trigger, after the keys are sent, so printing cannot delay them.
     '''
     downs: queue.SimpleQueue[str] = queue.SimpleQueue()
     held: set[int] = set()
@@ -192,12 +196,14 @@ def step(notes: tuple[Note, ...]) -> None:
             downs.put((event.name or '').lower())
 
     keyboard.hook(on_event)
+    length = max(release for _, release, _ in notes)
     presses = iter(sorted({press for press, _, _ in notes}))
     reached = -math.inf
 
     def wait(at: float, _: set[int]) -> bool:
         nonlocal reached
         while at > reached:
+            show(max(start, reached), length)
             while (name := downs.get()) not in TRIGGERS:
                 if name == QUIT:
                     return False
@@ -238,19 +244,19 @@ def main() -> None:
     args = parser.parse_args()
     chart: Path = args.chart
     notes = tuple(
-        note
-        for note in parse_chart(chart.read_text(encoding='utf-8'))
-        # The summed slot lengths can put a note on 3 s at 2.9999999999999996 s.
-        if round(note[0], 3) >= args.start
+        note for note in parse_chart(chart.read_text(encoding='utf-8')) if note[0] >= args.start
     )
     if not notes:
         parser.error('the chart has no notes from --start on')
-    if args.step:
-        step(notes)
-    else:
-        play(notes, scroll_lock, args.start, args.speed)
-        if scroll_lock():
-            toggle_scroll_lock()
+    try:
+        if args.step:
+            step(notes, args.start)
+        else:
+            play(notes, scroll_lock, args.start, args.speed)
+            if scroll_lock():
+                toggle_scroll_lock()
+    finally:
+        print()  # Ends the line of the position.
 
 
 if __name__ == '__main__':
