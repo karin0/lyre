@@ -90,12 +90,12 @@ def release(down: set[int]) -> None:
     down.clear()
 
 
-def perform(notes: tuple[Note, ...], wait: Callable[[float, set[int]], bool]) -> None:
-    '''Send each key action once `wait` returns for its time, stopping when it returns False.
+def perform(notes: tuple[Note, ...], wait: Callable[[float, set[int]], bool]) -> bool:
+    '''Send each key action once `wait` returns for its time, and tell whether all were sent.
 
-    `wait` receives the scan codes held down and may release them, and a later release of a
-    key that is up is skipped. A chord waits until each of its keys has been up for REPRESS_GAP,
-    since `wait` may return for a release and the next press at once.
+    It stops when `wait` returns False. `wait` receives the scan codes held down and may release
+    them, and a later release of a key that is up is skipped. A chord waits until each of its keys
+    has been up for REPRESS_GAP, since `wait` may return for a release and the next press at once.
     '''
     # keyboard builds its name table on the first lookup, which would delay the first note.
     codes = {key: keyboard.key_to_scan_codes(key.lower())[0] for _, _, key in notes}
@@ -106,7 +106,7 @@ def perform(notes: tuple[Note, ...], wait: Callable[[float, set[int]], bool]) ->
             timeline(notes), key=lambda a: (a[0], a[1], a[3])
         ):
             if not wait(at, down):
-                return
+                return False
             chord = [codes[key] for _, _, key, _ in actions]
             if press:
                 now = time.monotonic()
@@ -121,6 +121,7 @@ def perform(notes: tuple[Note, ...], wait: Callable[[float, set[int]], bool]) ->
                     ready[code] = time.monotonic() + REPRESS_GAP
     finally:
         release(down)
+    return True
 
 
 def scroll_lock() -> bool:
@@ -174,7 +175,8 @@ def play(
                 return True
             time.sleep(min(at - clock, POLL))
 
-    perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
+    if perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait):
+        show(length, length)
 
 
 def step(notes: tuple[Note, ...], start: float = 0) -> None:
@@ -210,7 +212,8 @@ def step(notes: tuple[Note, ...], start: float = 0) -> None:
             reached = next(presses, math.inf)
         return True
 
-    perform(notes, wait)
+    if perform(notes, wait):
+        show(length, length)
 
 
 def positive(value: str) -> float:

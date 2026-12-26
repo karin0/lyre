@@ -244,14 +244,14 @@ def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
 
 
 @pytest.mark.usefixtures('sent')
-def test_each_pause_updates_the_position_on_one_line(capsys: pytest.CaptureFixture[str]):
+def test_each_pause_and_the_end_update_the_position_on_one_line(capsys: pytest.CaptureFixture[str]):
     # Paused before the delay ends, and again after 5.5 s of playing at double speed.
     def playing() -> bool:
         now = play.time.monotonic()
         return not (now < 1 or 7.5 <= now < 9)
 
     play.play(((60, 60, 'A'), (75, 75, 'S')), playing, start=60, speed=2)
-    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15'
+    assert capsys.readouterr().out == '\r1:00 / 1:15\r1:11 / 1:15\r1:15 / 1:15'
 
 
 @pytest.mark.parametrize(
@@ -345,6 +345,18 @@ def test_step_shows_the_position_of_the_latest_press(
         '1:04 / 1:15',
         '1:10 / 1:15',
     ]
+
+
+@pytest.mark.usefixtures('sent')
+@pytest.mark.parametrize(('triggers', 'last'), [(1, '0:01 / 0:02'), (2, '0:02 / 0:02')])
+def test_step_shows_the_end_only_after_the_last_note(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    triggers: int,
+    last: str,
+):
+    step_with(monkeypatch, ((1, 1, 'A'), (2, 2, 'S')), (K_DOWN, K_UP) * triggers)
+    assert capsys.readouterr().out.split('\r')[-1] == last
 
 
 def test_step_sends_the_keys_before_showing_their_position(
