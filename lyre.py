@@ -678,7 +678,7 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
     )
     return (
         f'# {title}\n\n'
-        f'{start} BPM, {numerator}/{denominator}, {slot}'
+        f'{start} BPM, {numerator}/{denominator}, {chart.beat_ticks} ticks per beat, {slot}'
         f'transposed {chart.transposes[0][1]:+d} semitones{changes}.\n\n'
         f'```\n{body}\n```\n'
     )

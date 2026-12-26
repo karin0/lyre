@@ -11,6 +11,8 @@ import time
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import keyboard
@@ -19,8 +21,9 @@ import keyboard
 # presses.
 type Note = tuple[float, float, str]
 
-HEADER = re.compile(r'([\d.]+) BPM, \d+/(\d+)')
+HEADER = re.compile(r'([\d.]+) BPM, (\d+)/(\d+)(?:, (\d+) ticks per beat)?')
 TIMESTAMP = re.compile(r'(?:(\d{1,3}):)?(\d{1,5}(?:\.\d+)?)')
+BAR_POSITION = re.compile(r'b(\d{1,5})(?::(\d{1,3})(?::(\d{1,5}))?)?')
 TOKEN = re.compile(r'<([\d.]+)>|\(([A-Za-z]+)\)|([A-Za-z ])')
 START_DELAY = 1  # Time to switch to the game window.
 # The game reads keys once a frame and drops a press that follows a release of the same key
@@ -34,7 +37,41 @@ SCROLL_SCAN = 0x46
 KEYEVENTF_KEYUP = 0x2
 
 
-def parse_chart(text: str) -> tuple[Note, ...]:
+@dataclass(frozen=True)
+class BarPosition:
+    '''A position as sequencers show it, with bars and beats counted from 1.'''
+
+    bar: int
+    beat: int = 1
+    tick: int = 0
+
+
+@dataclass(frozen=True)
+class Chart:
+    notes: tuple[Note, ...]
+    slots: tuple[tuple[Fraction, float], ...]  # (beats, seconds) from the start of the song
+    time_signature: tuple[int, int]
+    ticks_per_beat: int | None
+
+    def seconds(self, position: BarPosition) -> float:
+        '''The time of the first slot from `position` on, or infinity after the last slot.'''
+        beats_per_bar, unit = self.time_signature
+        if position.bar < 1 or not 1 <= position.beat <= beats_per_bar:
+            raise ValueError(f'bars count from 1 and beats from 1 to {beats_per_bar}')
+        at = Fraction((position.bar - 1) * beats_per_bar + position.beat - 1)
+        if position.tick:
+            if self.ticks_per_beat is None:
+                raise ValueError('the chart gives no ticks per beat, convert its source again')
+            if position.tick >= self.ticks_per_beat:
+                raise ValueError(f'a beat of the chart has {self.ticks_per_beat} ticks')
+            at += Fraction(position.tick, self.ticks_per_beat)
+        # lyre.py moves an onset to its slot by up to 1/32 of a quarter note, or of a beat where
+        # no grid fits the beat.
+        at -= max(Fraction(unit, 4 * 32), Fraction(1, 32))
+        return next((seconds for beats, seconds in self.slots if beats >= at), math.inf)
+
+
+def parse_chart(text: str) -> Chart:
     '''Time the notes of a chart written by lyre.py from its header tempo and tempo markers.
 
     Each beat is split evenly among its slots. A lowercase key releases the key pressed before
@@ -43,20 +80,25 @@ def parse_chart(text: str) -> tuple[Note, ...]:
     header = HEADER.search(text)
     if header is None:
         raise ValueError('chart has no tempo line')
-    quarters_per_beat = 4 / int(header[2])
+    time_signature = int(header[2]), int(header[3])
+    quarters_per_beat = 4 / time_signature[1]
     bpm = float(header[1])
     now = 0.0
     notes: list[Note] = []
+    slots: list[tuple[Fraction, float]] = []
     held: dict[str, int] = {}  # key -> index of its latest press in notes
-    for beat in text.split('```')[1].replace('\n', '').split('/'):
-        tokens = TOKEN.findall(beat)
-        slots = sum(1 for marker, _, _ in tokens if not marker)
+    for beat, content in enumerate(text.split('```')[1].replace('\n', '').split('/')):
+        tokens = TOKEN.findall(content)
+        slot_count = sum(1 for marker, _, _ in tokens if not marker)
+        slot = 0
         for marker, chord, single in tokens:
             if marker:
                 bpm = float(marker)
                 continue
             # The sum of slot lengths can miss a whole second by a rounding error.
             at = round(now, 6)
+            slots.append((beat + Fraction(slot, slot_count), at))
+            slot += 1
             for key in chord or single.strip():
                 if key.isupper():
                     held[key] = len(notes)
@@ -65,8 +107,8 @@ def parse_chart(text: str) -> tuple[Note, ...]:
                     notes[i] = (notes[i][0], at, key.upper())
                 else:
                     raise ValueError(f'{key.upper()} released without a press')
-            now += 60 / bpm * quarters_per_beat / slots
-    return tuple(notes)
+            now += 60 / bpm * quarters_per_beat / slot_count
+    return Chart(tuple(notes), tuple(slots), time_signature, int(header[4]) if header[4] else None)
 
 
 def timeline(notes: tuple[Note, ...]) -> list[tuple[float, int, str, bool]]:
@@ -241,10 +283,12 @@ def positive(value: str) -> float:
     return number
 
 
-def timestamp(value: str) -> float:
-    if (match := TIMESTAMP.fullmatch(value)) is None:
-        raise argparse.ArgumentTypeError(f'{value} is not a time such as 1:23 or 83')
-    return int(match[1] or 0) * 60 + float(match[2])
+def start_position(value: str) -> float | BarPosition:
+    if match := TIMESTAMP.fullmatch(value):
+        return int(match[1] or 0) * 60 + float(match[2])
+    if match := BAR_POSITION.fullmatch(value):
+        return BarPosition(*(int(number) for number in match.groups() if number))
+    raise argparse.ArgumentTypeError(f'{value} is not a position such as 1:23, 83 or b15:3:240')
 
 
 def main() -> None:
@@ -254,9 +298,11 @@ def main() -> None:
         '-f',
         '--from',
         dest='start',
-        type=timestamp,
+        type=start_position,
         default=0,
-        help='start at this time of the song at its own tempo, such as 1:23 or 83',
+        metavar='POSITION',
+        help='start at a time of the song at its own tempo, such as 1:23 (min:sec) or 83 (sec), '
+        'or at a position such as b15, b15:3 or b15:3:240 (bar:beat:tick)',
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -266,18 +312,23 @@ def main() -> None:
         '-s', '--speed', type=positive, default=1, help='multiply the tempo, such as 0.8 or 1.25'
     )
     args = parser.parse_args()
-    chart: Path = args.chart
-    notes = tuple(
-        note for note in parse_chart(chart.read_text(encoding='utf-8')) if note[0] >= args.start
-    )
+    path: Path = args.chart
+    chart = parse_chart(path.read_text(encoding='utf-8'))
+    start: float | BarPosition = args.start
+    if isinstance(start, BarPosition):
+        try:
+            start = chart.seconds(start)
+        except ValueError as e:
+            parser.error(str(e))
+    notes = tuple(note for note in chart.notes if note[0] >= start)
     if not notes:
         parser.error('the chart has no notes at or after --from')
     length = max(release for _, release, _ in notes)
     with display(length) as show:
         if args.step:
-            finished = step(notes, show, args.start)
+            finished = step(notes, show, start)
         else:
-            finished = play(notes, scroll_lock, show, args.start, args.speed)
+            finished = play(notes, scroll_lock, show, start, args.speed)
             if scroll_lock():
                 toggle_scroll_lock()
         if finished:

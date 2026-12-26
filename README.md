@@ -15,6 +15,7 @@ uv run lyre.py song.mid --parts 0 5                 # writes song.parts0+5.md
 uv run lyre.py song.mid --melody 0                  # writes song.melody0.md
 uv run play.py song.md                              # plays song.md in the focused window
 uv run play.py song.md -f 1:23                      # plays song.md from 1:23
+uv run play.py song.md -f b15:3                     # plays song.md from bar 15 beat 3
 ./check.sh                                          # ruff, pyright, pytest
 ```
 
@@ -24,7 +25,7 @@ The lyre has the 21 white keys C3 to B5. `QWERTYU` plays C5 to B5, `ASDFGHJ` C4 
 
 ## Chart format
 
-A chart is a text file in Markdown, with the song title as its heading, a line giving the starting tempo, time signature and transpositions, and the keys in a code block. A `/` closes every beat of the time signature, a line is one bar, and a blank line follows every four bars. Each key, parenthesized chord, or space is one slot, and a space is a slot with nothing pressed. A beat is split evenly among its slots, so each beat has its own grid. An uppercase letter presses a key. A lowercase letter releases that key, which stays down from its press until then, and a press with no release before the next press of the same key is a tap. In a slot, releases come before presses. A marker such as `<150>` before a slot sets the tempo in BPM, in quarter notes per minute as MIDI counts it, from that slot on. In 4/4, the bar
+A chart is a text file in Markdown, with the song title as its heading, a line giving the starting tempo, time signature, ticks per beat of the source MIDI and transpositions, and the keys in a code block. A `/` closes every beat of the time signature, a line is one bar, and a blank line follows every four bars. Each key, parenthesized chord, or space is one slot, and a space is a slot with nothing pressed. A beat is split evenly among its slots, so each beat has its own grid. An uppercase letter presses a key. A lowercase letter releases that key, which stays down from its press until then, and a press with no release before the next press of the same key is a tap. In a slot, releases come before presses. A marker such as `<150>` before a slot sets the tempo in BPM, in quarter notes per minute as MIDI counts it, from that slot on. In 4/4, the bar
 
 ```
 (AQ)Q/TQ/R/EFG/
@@ -79,7 +80,7 @@ The preview MIDI written with `--midi` is named after the chart, such as `song.h
 
 `play.py` sends key presses to the focused window. The game runs on Windows and only accepts them from a process with administrator rights. The keys of a chord go down together. A held key goes up at least `REPRESS_GAP` in `play.py` before its next press, since the game drops a press that follows a release of the same key too closely.
 
-The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `-f`, or `--from`, starts from a time such as `1:23` or `83` and leaves out every key pressed before it, even one still held there. A song played to its end turns Scroll Lock off, so the next song waits for it.
+The song plays while Scroll Lock is on and pauses while it is off, and it starts one second of playing time after launch to leave time to switch to the game. A pause releases the held keys, and they stay up after it. `-f`, or `--from`, starts from a time such as `1:23` (minutes and seconds) or `83` (seconds), or from a position such as `b15`, `b15:3` or `b15:3:240` (bar, beat and tick), and leaves out every key pressed before it, even one still held there. Bars, beats and ticks count as a sequencer such as Cakewalk shows them for the source or preview MIDI. After a change of time signature in the source, they no longer agree, since the chart keeps the first one. A tick needs a chart that gives its ticks per beat, so convert the source of an older chart again. A song played to its end turns Scroll Lock off, so the next song waits for it.
 
 The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. In the legacy Windows console, a click into the window can start a text selection, which freezes this line until Esc is pressed there, while the song goes on. `play.py` then also waits for the Esc before it exits.
 

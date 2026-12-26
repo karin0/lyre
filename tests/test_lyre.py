@@ -60,7 +60,9 @@ def test_key_change_shifts_the_passage_after_it():
     pitches = G_MAJOR * 4 + A_FLAT_MAJOR * 4
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
     text = lyre.render(lyre.arrange(song(notes)), 't')
-    assert text.split('\n')[2] == '120 BPM, 4/4, transposed +5 semitones, +4 from bar 9 beat 1.'
+    assert text.split('\n')[2] == (
+        '120 BPM, 4/4, 480 ticks per beat, transposed +5 semitones, +4 from bar 9 beat 1.'
+    )
     assert lyre.arrange(song(notes)).events[32] == (32, ((60, 0),))
 
 
@@ -102,7 +104,9 @@ def test_human_chart_shares_one_grid_and_leaves_out_tempo_changes():
     notes = (tap(0, 60), tap(0, 64), tap(240, 67), tap(TPB + 160, 65), tap(4 * TPB, 72))
     chart = lyre.arrange(song(notes, ((0, 500_000), (TPB, 400_000))), uniform=True)
     text = lyre.render(chart, 't', human=True)
-    assert text.split('\n')[2] == '120 BPM, 4/4, one slot = 1/24 note, transposed +0 semitones.'
+    assert text.split('\n')[2] == (
+        '120 BPM, 4/4, 480 ticks per beat, one slot = 1/24 note, transposed +0 semitones.'
+    )
     assert (
         text.split('```\n')[1] == '(AD)  G  /  F   /      /      /\nQ     /      /      /      /\n'
     )
@@ -609,7 +613,7 @@ def test_cli_converts_a_community_chart_to_its_timing(
     (tmp_path / 'in.sh').write_text(text, encoding='utf-8-sig')
     monkeypatch.setattr('sys.argv', ['lyre.py', str(tmp_path / 'in.sh')])
     lyre.main()
-    notes = play.parse_chart((tmp_path / 'in.md').read_text(encoding='utf-8'))
+    notes = play.parse_chart((tmp_path / 'in.md').read_text(encoding='utf-8')).notes
     assert [(k, t) for t, _, k in notes] == [
         ('A', 0),
         ('D', 0),

@@ -1,5 +1,6 @@
 import argparse
 import io
+import math
 import threading
 
 from collections.abc import Callable
@@ -14,6 +15,7 @@ import lyre
 import play
 
 from lyre import Note, Part, Song
+from play import BarPosition
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +45,7 @@ def rendered(notes: tuple[Note, ...], tempos: tuple[tuple[int, int], ...], hold:
 def test_chart_presses_follow_the_tempo_line():
     notes = (Note(0, 60, 1), Note(0, 72, 1), Note(120, 72, 121), Note(2040, 79, 2041))
     # 120 BPM is 0.5 s per beat, so a sixteenth note is 0.125 s.
-    assert play.parse_chart(rendered(notes, ((0, 500_000),), hold=False)) == (
+    assert play.parse_chart(rendered(notes, ((0, 500_000),), hold=False)).notes == (
         (0, 0, 'A'),
         (0, 0, 'Q'),
         (0.125, 0.125, 'Q'),
@@ -54,7 +56,7 @@ def test_chart_presses_follow_the_tempo_line():
 def test_chart_holds_and_tempo_changes_survive_rendering():
     notes = (Note(0, 60, 960), Note(0, 72, 480), Note(480, 72, 481), Note(960, 64, 1200))
     # A beat is 0.5 s at 120 BPM and 0.25 s from beat 2 at 240 BPM.
-    assert play.parse_chart(rendered(notes, ((0, 500_000), (960, 250_000)), hold=True)) == (
+    assert play.parse_chart(rendered(notes, ((0, 500_000), (960, 250_000)), hold=True)).notes == (
         (0, 1, 'A'),
         (0, 0.5, 'Q'),
         (0.5, 0.5, 'Q'),
@@ -71,7 +73,7 @@ def test_speed_must_be_positive_and_finite(value: str):
 
 def test_each_beat_splits_evenly_among_its_slots():
     check(
-        play.parse_chart('120 BPM, 4/4, transposed +0 semitones.\n```\nA/B C /GHJ/\n```\n'),
+        play.parse_chart('120 BPM, 4/4, transposed +0 semitones.\n```\nA/B C /GHJ/\n```\n').notes,
         ((0, 'A'), (0.5, 'B'), (0.75, 'C'), (1, 'G'), (1 + 1 / 6, 'H'), (1 + 2 / 6, 'J')),
     )
 
@@ -315,16 +317,88 @@ def test_stepping_shows_the_end_only_after_the_last_note(
 
 
 @pytest.mark.parametrize(
-    ('value', 'seconds'), [('83', 83), ('1:23', 83), ('1:02.5', 62.5), ('0', 0)]
+    ('value', 'start'),
+    [
+        ('83', 83),
+        ('1:23', 83),
+        ('1:02.5', 62.5),
+        ('0', 0),
+        ('b15', BarPosition(15, 1, 0)),
+        ('b15:3', BarPosition(15, 3, 0)),
+        ('b015:03:048', BarPosition(15, 3, 48)),
+    ],
 )
-def test_start_takes_minutes_or_seconds(value: str, seconds: float):
-    assert play.timestamp(value) == seconds
+def test_start_takes_a_time_or_a_bar(value: str, start: float | BarPosition):
+    assert play.start_position(value) == start
 
 
-@pytest.mark.parametrize('value', ['-1', 'nan', 'inf', '1:', ':5', '1:2:3', ''])
+@pytest.mark.parametrize(
+    'value', ['-1', 'nan', 'inf', '1:', ':5', '1:2:3', '', 'b', 'b1:', 'b1::2', 'b1:2:3:4', 'b1.5']
+)
 def test_malformed_start_is_rejected(value: str):
-    with pytest.raises(argparse.ArgumentTypeError, match='is not a time'):
-        play.timestamp(value)
+    with pytest.raises(argparse.ArgumentTypeError, match='is not a position'):
+        play.start_position(value)
+
+
+@pytest.mark.parametrize(
+    ('position', 'seconds'),
+    [
+        (BarPosition(1), 0),
+        (BarPosition(1, 3), 1),
+        # The tempo doubles on bar 2.
+        (BarPosition(2, 1, 240), 2.125),
+        (BarPosition(2, 2), 2.25),
+        (BarPosition(3), math.inf),
+    ],
+)
+def test_a_bar_position_follows_the_tempo_changes(position: BarPosition, seconds: float):
+    notes = (Note(0, 60, 1), Note(2160, 62, 2161), Note(2400, 64, 2401))
+    chart = play.parse_chart(rendered(notes, ((0, 500_000), (1920, 250_000)), hold=False))
+    assert chart.seconds(position) == seconds
+
+
+@pytest.mark.parametrize('signature', [(4, 4), (6, 8), (3, 2)])
+def test_a_bar_position_finds_the_onset_that_lyre_moved_to_a_slot(signature: tuple[int, int]):
+    beat = 480 * 4 // signature[1]
+    onset = signature[0] * beat + beat + 15  # 1/32 of a quarter note after bar 2 beat 2.
+    song = Song(
+        (Part('', 0, None, (Note(0, 60, 1), Note(onset, 62, onset + 1))),),
+        480,
+        ((0, 500_000),),
+        signature,
+    )
+    chart = play.parse_chart(lyre.render(lyre.arrange(song), 'song'))
+    assert chart.seconds(BarPosition(2, 2, 15)) == chart.notes[1][0]
+
+
+def test_a_bar_position_finds_an_onset_off_every_grid():
+    # No grid fits both 120 and 320 in a half note, so 320 moves to slot 5 of 16, at 300.
+    notes = tuple(Note(tick, 62, tick + 1) for tick in (0, 120, 320, 960))
+    song = Song((Part('', 0, None, notes),), 480, ((0, 500_000),), (2, 2))
+    chart = play.parse_chart(lyre.render(lyre.arrange(song), 'song'))
+    assert chart.seconds(BarPosition(1, 1, 320)) == chart.notes[2][0]
+
+
+@pytest.mark.parametrize(
+    ('position', 'message'),
+    [
+        (BarPosition(0), 'bars count from 1'),
+        (BarPosition(1, 0), 'beats from 1 to 3'),
+        (BarPosition(1, 4), 'beats from 1 to 3'),
+        (BarPosition(1, 1, 480), 'has 480 ticks'),
+    ],
+)
+def test_a_bar_position_outside_its_bar_is_rejected(position: BarPosition, message: str):
+    chart = play.parse_chart('120 BPM, 3/4, 480 ticks per beat.\n```\nA/S/D/\n```\n')
+    with pytest.raises(ValueError, match=message):
+        chart.seconds(position)
+
+
+def test_only_a_tick_needs_the_resolution_of_the_chart():
+    chart = play.parse_chart('120 BPM, 4/4, transposed +0 semitones.\n```\nA/S/D/F/\n```\n')
+    assert chart.seconds(BarPosition(1, 2, 0)) == 0.5
+    with pytest.raises(ValueError, match='no ticks per beat'):
+        chart.seconds(BarPosition(1, 2, 1))
 
 
 def start_at(monkeypatch: pytest.MonkeyPatch, chart: Path, start: str) -> None:
@@ -338,20 +412,33 @@ def start_at(monkeypatch: pytest.MonkeyPatch, chart: Path, start: str) -> None:
     play.main()
 
 
+@pytest.mark.parametrize('start', ['0:03', 'b2:2'])
 def test_start_keeps_the_note_on_it_and_drops_the_earlier_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent, start: str
 ):
-    start_at(monkeypatch, tmp_path / 'song.md', '0:03')
+    start_at(monkeypatch, tmp_path / 'song.md', start)
     assert [key for _, key, down in sent if down] == ['s', 'd']
     assert sent[0][0] == pytest.approx(play.START_DELAY, abs=play.POLL)
 
 
-def test_start_after_the_last_note_is_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ('start', 'message'),
+    [
+        ('4', 'no notes at or after --from'),
+        ('b9', 'no notes at or after --from'),
+        ('b1:5', 'beats from 1 to 4'),
+    ],
+)
+def test_start_outside_the_song_is_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    start: str,
+    message: str,
 ):
     with pytest.raises(SystemExit):
-        start_at(monkeypatch, tmp_path / 'song.md', '4')
-    assert 'no notes at or after --from' in capsys.readouterr().err
+        start_at(monkeypatch, tmp_path / 'song.md', start)
+    assert message in capsys.readouterr().err
 
 
 def hook_events(monkeypatch: pytest.MonkeyPatch, events: tuple[Event, ...]) -> None:
