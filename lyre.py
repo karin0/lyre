@@ -5,6 +5,7 @@ import ast
 import bisect
 import math
 import re
+import sys
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -154,6 +155,7 @@ class Chart:
     beat_ticks: int
     beats_per_bar: int
     transposes: tuple[tuple[Fraction, int], ...]  # (time, semitones), from time 0
+    folded_melody: tuple[Fraction, ...]  # The times where the melody leaves the range.
     song: Song
     instrument: Instrument
 
@@ -725,6 +727,13 @@ def arrange(
         n = divisions.get(b, 1)
         return b + Fraction(round(Fraction(offset * n, beat)), n)
 
+    # The skyline of a whole song below the range is mostly the accompaniment of a resting melody.
+    bottom = lowest if melody else 0
+    folded_melody = {
+        snap(n.tick)
+        for n in line
+        if not bottom <= n.pitch + shift_at(transposes, n.tick // beat) <= HIGHEST
+    }
     slots: dict[Fraction, dict[str, int]] = {}  # time -> key -> latest end tick
     for s in strikes:
         ends = slots.setdefault(snap(s.tick), {})
@@ -749,9 +758,21 @@ def arrange(
         beat_ticks=beat,
         beats_per_bar=numerator,
         transposes=tuple((Fraction(b), k) for b, k in transposes),
+        folded_melody=tuple(sorted(folded_melody)),
         song=song,
         instrument=instrument,
     )
+
+
+def bar_ranges(chart: Chart, times: tuple[Fraction, ...]) -> str:
+    '''The bars that hold the times, such as `51, 88-89`.'''
+    ranges: list[tuple[int, int]] = []
+    for bar in sorted({t // chart.beats_per_bar + 1 for t in times}):
+        if ranges and bar == ranges[-1][1] + 1:
+            ranges[-1] = ranges[-1][0], bar
+        else:
+            ranges.append((bar, bar))
+    return ', '.join(f'{a}-{b}' if a < b else f'{a}' for a, b in ranges)
 
 
 def bpm(tempo: int) -> str:
@@ -1017,6 +1038,9 @@ def main() -> None:
     if preview_path:
         write_midi(chart, preview_path)
         print(preview_path)
+    if chart.folded_melody:
+        bars = bar_ranges(chart, chart.folded_melody)
+        print(f'the melody leaves the range in bars {bars}', file=sys.stderr)
 
 
 if __name__ == '__main__':

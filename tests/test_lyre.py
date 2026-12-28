@@ -31,6 +31,7 @@ def chart(
         TPB,
         4,
         ((Fraction(0), 0),),
+        (),
         song(()),
         lyre.LYRE,
     )
@@ -707,6 +708,45 @@ def test_cli_writes_the_preview_only_with_midi(tmp_path: Path, monkeypatch: pyte
         'in.md',
         'in.mid',
     ]
+
+
+def test_folded_melody_is_timed_as_in_the_chart():
+    scale = tuple(tap(i * TPB, p) for i, p in enumerate(sorted(lyre.LYRE.pitches.values())))
+    early = tap(4 * TPB - 5, 84)
+    result = lyre.arrange(song((*scale[:4], early, *scale[5:])))
+    assert result.folded_melody == (4,)
+    assert 4 in dict(result.events)
+
+
+# The scale of C fills the range of the lyre, so any shift folds more notes than it saves.
+@pytest.mark.parametrize(
+    ('outside', 'options', 'message'),
+    [
+        ({}, [], ''),
+        ({1: 84, 5: 84, 9: 84, 17: 84}, [], 'the melody leaves the range in bars 1-3, 5\n'),
+        ({1: 47}, [], ''),
+        ({1: 47}, ['--melody', '0'], 'the melody leaves the range in bars 1\n'),
+    ],
+)
+def test_cli_reports_the_bars_where_the_melody_leaves_the_range(
+    outside: dict[int, int],
+    options: list[str],
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    scale = sorted(lyre.LYRE.pitches.values())
+    midi = mido.MidiFile(ticks_per_beat=TPB)
+    track = mido.MidiTrack()
+    for pitch in (dict(enumerate(scale)) | outside).values():
+        track.append(mido.Message('note_on', note=pitch, velocity=80))
+        track.append(mido.Message('note_off', note=pitch).copy(time=TPB))
+    midi.tracks.append(track)
+    midi.save(tmp_path / 'in.mid')
+    monkeypatch.setattr('sys.argv', ['lyre.py', str(tmp_path / 'in.mid'), *options])
+    lyre.main()
+    assert capsys.readouterr().err == message
 
 
 def loose(text: str) -> list[tuple[Fraction, str]]:
