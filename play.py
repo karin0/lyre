@@ -1,6 +1,7 @@
 '''Play a key chart on the Windsong Lyre by sending key presses to the focused window.'''
 
 import argparse
+import bisect
 import ctypes
 import itertools
 import math
@@ -125,7 +126,8 @@ def pink_noise(generator: random.Random) -> Iterator[float]:
 
     A person who plays early stays early for some notes. The deviations have a 1/f spectrum
     (Hennig et al. 2011, doi:10.1371/journal.pone.0026457), which the Voss-McCartney algorithm
-    approximates by a sum of rows. Row 0 changes at every number and row k at every 2**k-th.
+    approximates by a sum of rows. Row 0 changes at every number and row k at every 2**k-th,
+    except that the last row changes as often as the one before it.
     '''
     rows = [generator.uniform(-1, 1) for _ in range(RANDOM_ROWS)]
     # A uniform number from -1 to 1 has a variance of 1/3.
@@ -138,20 +140,28 @@ def pink_noise(generator: random.Random) -> Iterator[float]:
 
 
 def randomize(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
-    '''Move each moment with a press or a release a little, the same way for the same seed.
+    '''Move each moment with a press a little, the same way for the same seed.
 
-    The keys of one moment move together, so a chord stays whole, and a key released where the next
-    one is pressed still is. Each moment moves from its own time in the chart, so the moves do not
-    add up over the song.
+    The keys of one moment move together, so a chord stays whole. A release between two presses
+    moves in proportion to its place between them, so it stays between them, and a key released
+    where the next one is pressed still is. Each moment moves from its own time in the chart, so the
+    moves do not add up over the song.
     '''
-    moments = sorted({at for press, release, _ in notes for at in (press, release)})
-    gaps = [math.inf, *(after - at for at, after in itertools.pairwise(moments)), math.inf]
+    presses = sorted({press for press, _, _ in notes})
+    gaps = [math.inf, *(after - at for at, after in itertools.pairwise(presses)), math.inf]
     noise = pink_noise(random.Random(seed))  # noqa: S311 (the timing of notes is no secret)
-    moved = {
-        at: at + min(RANDOM_SHARE * min(gap), RANDOM_LIMIT) * next(noise)
-        for at, gap in zip(moments, itertools.pairwise(gaps), strict=True)
-    }
-    return tuple((moved[press], moved[release], key) for press, release, key in notes)
+    moves = [
+        min(RANDOM_SHARE * min(gap), RANDOM_LIMIT) * next(noise) for gap in itertools.pairwise(gaps)
+    ]
+
+    def moved(at: float) -> float:
+        i = bisect.bisect_right(presses, at) - 1
+        if i == len(presses) - 1:
+            return at + moves[i]
+        share = (at - presses[i]) / (presses[i + 1] - presses[i])
+        return at + moves[i] + share * (moves[i + 1] - moves[i])
+
+    return tuple((moved(press), moved(release), key) for press, release, key in notes)
 
 
 def timeline(notes: tuple[Note, ...]) -> list[tuple[float, int, str, bool]]:

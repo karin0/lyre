@@ -311,6 +311,15 @@ def test_random_moves_drift_from_note_to_note():
     assert 0.6 < changes / spread < 0.85
 
 
+def test_random_releases_stay_between_presses_and_do_not_limit_their_moves():
+    taps = tuple((at, at, 'A') for at in range(200))
+    held = tuple((at, at + 0.99, 'A') for at in range(200))
+    moved = play.randomize(held, 1)
+    assert [press for press, _, _ in moved] == [press for press, _, _ in play.randomize(taps, 1)]
+    for (press, release, _), (following, _, _) in itertools.pairwise(moved):
+        assert press < release < following
+
+
 def test_random_moves_keep_chords_and_legato_together():
     notes = ((0, 1, 'A'), (0, 0, 'S'), (1, 2, 'D'))
     (a_down, a_up, _), (s_down, _, _), (d_down, _, _) = moved = play.randomize(notes, 1)
