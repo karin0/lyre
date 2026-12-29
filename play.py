@@ -5,7 +5,9 @@ import ctypes
 import itertools
 import math
 import queue
+import random
 import re
+import secrets
 import threading
 import time
 
@@ -30,6 +32,11 @@ START_DELAY = 1  # Time to switch to the game window.
 # in one frame. Two frames at the lowest frame rate of 30 fps cover the jitter of a frame.
 REPRESS_GAP = 2 / 30
 POLL = 0.02
+# The furthest that --random moves a moment, as a share of the shorter gap beside it and in seconds.
+# A share under a half keeps the order of the notes. The game reads keys once a frame, which hides
+# a move much shorter than the 1/60 s of a frame.
+RANDOM_SHARE = 0.2
+RANDOM_LIMIT = 0.03
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
@@ -109,6 +116,23 @@ def parse_chart(text: str) -> Chart:
                     raise ValueError(f'{key.upper()} released without a press')
             now += 60 / bpm * quarters_per_beat / slot_count
     return Chart(tuple(notes), tuple(slots), time_signature, int(header[4]) if header[4] else None)
+
+
+def randomize(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
+    '''Move each moment with a press or a release a little, the same way for the same seed.
+
+    The keys of one moment move together, so a chord stays whole, and a key released where the next
+    one is pressed still is. Each moment moves from its own time in the chart, so the moves do not
+    add up over the song.
+    '''
+    moments = sorted({at for press, release, _ in notes for at in (press, release)})
+    gaps = [math.inf, *(after - at for at, after in itertools.pairwise(moments)), math.inf]
+    generator = random.Random(seed)  # noqa: S311 (the timing of notes is no secret)
+    moved = {
+        at: at + min(RANDOM_SHARE * min(gap), RANDOM_LIMIT) * generator.uniform(-1, 1)
+        for at, gap in zip(moments, itertools.pairwise(gaps), strict=True)
+    }
+    return tuple((moved[press], moved[release], key) for press, release, key in notes)
 
 
 def timeline(notes: tuple[Note, ...]) -> list[tuple[float, int, str, bool]]:
@@ -311,7 +335,20 @@ def main() -> None:
     mode.add_argument(
         '-s', '--speed', type=positive, default=1, help='multiply the tempo, such as 0.8 or 1.25'
     )
+    parser.add_argument(
+        '-r',
+        '--random',
+        dest='seed',
+        type=int,
+        nargs='?',
+        const=secrets.randbelow(1_000_000),
+        metavar='SEED',
+        help='move the notes a little at random, as a hand does, and print the seed, '
+        'which plays the song the same way when given here',
+    )
     args = parser.parse_args()
+    if args.step and args.seed is not None:
+        parser.error('--random does not apply to --step, whose timing is that of your presses')
     path: Path = args.chart
     chart = parse_chart(path.read_text(encoding='utf-8'))
     start: float | BarPosition = args.start
@@ -320,9 +357,15 @@ def main() -> None:
             start = chart.seconds(start)
         except ValueError as e:
             parser.error(str(e))
-    notes = tuple(note for note in chart.notes if note[0] >= start)
+    # Moving the whole song before the cut gives a passage the same moves from any start.
+    moved = chart.notes if args.seed is None else randomize(chart.notes, args.seed)
+    notes = tuple(
+        note for note, (press, _, _) in zip(moved, chart.notes, strict=True) if press >= start
+    )
     if not notes:
         parser.error('the chart has no notes at or after --from')
+    if args.seed is not None:
+        print(f'seed {args.seed}')
     length = max(release for _, release, _ in notes)
     with display(length) as show:
         if args.step:

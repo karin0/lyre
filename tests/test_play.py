@@ -286,6 +286,26 @@ def test_blocked_console_does_not_hold_up_the_player(monkeypatch: pytest.MonkeyP
     assert ''.join(written) == '\r0:01 / 0:09\r0:02 / 0:09\n'
 
 
+def test_random_moves_are_small_and_differ_by_seed():
+    # Gaps of 1 s, 0.1 s and 0.05 s, so the notes may move by 30, 20, 10 and 10 ms.
+    notes = tuple((at, at, 'A') for at in (0, 1, 1.1, 1.15))
+    limits = (0.03, 0.02, 0.01, 0.01)
+    seeds = [play.randomize(notes, seed) for seed in range(200)]
+    for i, limit in enumerate(limits):
+        moves = [moved[i][0] - notes[i][0] for moved in seeds]
+        assert limit * 0.9 < max(moves) <= limit + 1e-9
+        assert -limit - 1e-9 <= min(moves) < -limit * 0.9
+    assert play.randomize(notes, 7) == seeds[7]
+
+
+def test_random_moves_keep_chords_and_legato_together():
+    notes = ((0, 1, 'A'), (0, 0, 'S'), (1, 2, 'D'))
+    (a_down, a_up, _), (s_down, _, _), (d_down, _, _) = moved = play.randomize(notes, 1)
+    assert a_down == s_down
+    assert a_up == d_down
+    assert moved != notes
+
+
 def play_chart(monkeypatch: pytest.MonkeyPatch, chart: Path, *options: str) -> None:
     chart.write_text('60 BPM, 4/4, transposed +0 semitones.\n```\nA/S/D/\n```\n', encoding='utf-8')
     monkeypatch.setattr('sys.argv', ['play.py', str(chart), *options])
@@ -300,6 +320,37 @@ def test_finished_song_shows_its_end(
 ):
     play_chart(monkeypatch, tmp_path / 'song.md')
     assert capsys.readouterr().out == '\r0:00 / 0:02\r0:01 / 0:02\r0:02 / 0:02\n'
+
+
+def test_printed_seed_repeats_the_performance_from_any_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    played: list[tuple[play.Note, ...]] = []
+
+    def record(notes: tuple[play.Note, ...], *_: object) -> bool:
+        played.append(notes)
+        return False
+
+    monkeypatch.setattr(play, 'play', record)
+    play_chart(monkeypatch, tmp_path / 'song.md', '-r')
+    label, seed = capsys.readouterr().out.split()
+    assert label == 'seed'
+    play_chart(monkeypatch, tmp_path / 'song.md', '-r', seed)
+    play_chart(monkeypatch, tmp_path / 'song.md', '-r', seed, '-f', '1')
+    play_chart(monkeypatch, tmp_path / 'song.md')
+    first, again, later, plain = played
+    assert again == first
+    assert later == first[1:]
+    check(plain, ((0, 'A'), (1, 'S'), (2, 'D')))
+    assert first != plain
+
+
+def test_random_is_rejected_when_stepping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    with pytest.raises(SystemExit):
+        play_chart(monkeypatch, tmp_path / 'song.md', '-k', '-r', '0')
+    assert '--random does not apply to --step' in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures('sent')

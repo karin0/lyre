@@ -17,6 +17,7 @@ uv run lyre.py song.mid --melody 0                  # writes song.melody0.md
 uv run play.py song.md                              # plays song.md in the focused window
 uv run play.py song.md -f 1:23                      # plays song.md from 1:23
 uv run play.py song.md -f b15:3                     # plays song.md from bar 15 beat 3
+uv run play.py song.md -r                           # moves the notes a little at random
 ./check.sh                                          # ruff, pyright, pytest
 ```
 
@@ -92,6 +93,8 @@ The song plays while Scroll Lock is on and pauses while it is off, and it starts
 The terminal shows the position and the length of the song up to its last note, such as `1:23 / 4:21`, on one line updated every second of the song. In the legacy Windows console, a click into the window can start a text selection, which freezes this line until Esc is pressed there, while the song goes on. `play.py` then also waits for the Esc before it exits.
 
 `-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `-f` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
+
+`-r`, or `--random`, moves the notes a little at random, so the song sounds slightly different each time, as if played by hand. It prints a seed such as `seed 482913`, and `-r 482913` plays the same chart the same way again, from any start. A note moves by up to a fifth of the shorter gap beside it, and by at most 30 ms at the tempo of the chart, so a fast run stays even and the song keeps its tempo. The keys of a chord move together. `-r` cannot be combined with `-k`, where your own presses set the timing.
 
 With `-k`, each press of `K`, `,` or space sends the next key or chord after the releases before it, `REPRESS_GAP` later where it repeats a key released just then, rests are skipped, `` ` `` quits, and Scroll Lock has no effect. While it waits for a trigger, it shows the position of the latest press. The releases after the last press need one more trigger.
 
