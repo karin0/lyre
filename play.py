@@ -8,6 +8,7 @@ import queue
 import random
 import re
 import secrets
+import sys
 import threading
 import time
 
@@ -397,4 +398,7 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit('interrupted')

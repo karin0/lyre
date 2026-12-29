@@ -2,6 +2,7 @@ import argparse
 import io
 import itertools
 import math
+import runpy
 import statistics
 import threading
 
@@ -324,6 +325,15 @@ def play_chart(monkeypatch: pytest.MonkeyPatch, chart: Path, *options: str) -> N
     monkeypatch.setattr(play, 'scroll_lock', lambda: True)
     monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
     play.main()
+
+
+def test_interrupt_ends_with_one_line(monkeypatch: pytest.MonkeyPatch):
+    def interrupt(_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(argparse.ArgumentParser, 'parse_args', interrupt)
+    with pytest.raises(SystemExit, match=r'^interrupted$'):
+        runpy.run_path(play.__file__, run_name='__main__')
 
 
 @pytest.mark.usefixtures('sent')
