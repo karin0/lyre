@@ -38,7 +38,7 @@ def check(notes: tuple[play.Note, ...], expected: tuple[tuple[float, str], ...])
 
 
 def rendered(notes: tuple[Note, ...], tempos: tuple[tuple[int, int], ...], hold: bool) -> str:
-    song = Song((Part('', 0, None, notes),), 480, tempos, (4, 4))
+    song = Song((Part(0, '', 0, None, notes),), 480, tempos, (4, 4))
     return lyre.render(lyre.arrange(song, hold=hold), 'song')
 
 
@@ -362,7 +362,7 @@ def test_a_bar_position_finds_the_onset_that_lyre_moved_to_a_slot(signature: tup
     beat = 480 * 4 // signature[1]
     onset = signature[0] * beat + beat + 15  # 1/32 of a quarter note after bar 2 beat 2.
     song = Song(
-        (Part('', 0, None, (Note(0, 60, 1), Note(onset, 62, onset + 1))),),
+        (Part(0, '', 0, None, (Note(0, 60, 1), Note(onset, 62, onset + 1))),),
         480,
         ((0, 500_000),),
         signature,
@@ -374,7 +374,7 @@ def test_a_bar_position_finds_the_onset_that_lyre_moved_to_a_slot(signature: tup
 def test_a_bar_position_finds_an_onset_off_every_grid():
     # No grid fits both 120 and 320 in a half note, so 320 moves to slot 5 of 16, at 300.
     notes = tuple(Note(tick, 62, tick + 1) for tick in (0, 120, 320, 960))
-    song = Song((Part('', 0, None, notes),), 480, ((0, 500_000),), (2, 2))
+    song = Song((Part(0, '', 0, None, notes),), 480, ((0, 500_000),), (2, 2))
     chart = play.parse_chart(lyre.render(lyre.arrange(song), 'song'))
     assert chart.seconds(BarPosition(1, 1, 320)) == chart.notes[2][0]
 

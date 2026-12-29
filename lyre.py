@@ -34,6 +34,9 @@ OCTAVE_CHANGE_COST = 5
 # Semitones below the top note of its onset from which a note is accompaniment, a perfect fifth. A
 # melody running under a chord tone stays closer to it.
 ACCOMPANIMENT_DISTANCE = 7
+# Share of the bars in which the sparser of two parts strikes, from which they play together. A
+# soloist who takes over with a pickup after each four-bar phrase shares two bars in five.
+TOGETHER_SHARE = Fraction(1, 2)
 BARS_PER_PARAGRAPH = 4
 # The preview of a chord key: the strings sound one after another, brighter than single notes and
 # fading faster, as in recordings of the game. In them a strum adds about 2 dB to three single
@@ -119,6 +122,7 @@ class Strike:
 class Part:
     '''The pitched notes of one channel in one track.'''
 
+    index: int  # In the source, as --list-parts shows it.
     name: str
     channel: int
     program: int | None
@@ -155,6 +159,7 @@ class Chart:
     beat_ticks: int
     beats_per_bar: int
     transposes: tuple[tuple[Fraction, int], ...]  # (time, semitones), from time 0
+    part_shifts: tuple[tuple[int, int], ...]  # (part index, semitones on top of `transposes`)
     folded_melody: tuple[Fraction, ...]  # The times where the melody leaves the range.
     song: Song
     instrument: Instrument
@@ -192,8 +197,8 @@ def read_midi(path: Path) -> Song:
         for (c, pitch), ts in sounding.items():
             notes.setdefault(c, []).extend(Note(t, pitch, tick) for t in ts)
         parts.extend(
-            Part(track.name, c, programs.get(c), tuple(sorted(notes[c], key=lambda n: n.tick)))
-            for c in sorted(notes)
+            Part(i, track.name, c, programs.get(c), tuple(sorted(notes[c], key=lambda n: n.tick)))
+            for i, c in enumerate(sorted(notes), len(parts))
         )
     tempos.sort(key=lambda t: t[0])
     if not tempos or tempos[0][0] > 0:
@@ -341,7 +346,7 @@ def read_loose(text: str) -> Song:
         if off := [f'line {n}: {t!r}' for n, t, slots, late in beats if slots != grid and late]:
             raise ValueError(f'beats off the grid of {grid} slots: {'; '.join(off)}')
     return Song(
-        parts=(Part('', 0, None, tuple(notes)),),
+        parts=(Part(0, '', 0, None, tuple(notes)),),
         ticks_per_beat=tpb,
         tempos=tuple(tempos),
         time_signature=(4, 4),
@@ -381,6 +386,12 @@ def skyline(notes: tuple[Note, ...], tolerance: int) -> tuple[Note, ...]:
 type Cost = tuple[int, int, int, int]
 
 
+@dataclass(frozen=True)
+class Shifts:
+    cost: Cost
+    transposes: tuple[tuple[int, int], ...]  # (first beat, semitones)
+
+
 def add(a: Cost, b: Cost) -> Cost:
     return a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]
 
@@ -392,8 +403,8 @@ def choose_transposes(
     beat: int,
     *,
     octaves: bool = False,
-) -> tuple[tuple[int, int], ...]:
-    '''Split the song into passages in one key and shift each, as (first beat, semitones).
+) -> Shifts:
+    '''Split the song into passages in one key and shift each.
 
     Each beat costs its notes on black keys, then its `melody` notes outside the range, then its
     notes outside the range, then the shift. A change of shift costs KEY_CHANGE_COST black keys.
@@ -440,12 +451,89 @@ def choose_transposes(
         best = {k: add(previous[k], cost(b, k)) for k in shifts}
         sources.append(source)
     k = min(shifts, key=lambda k: (best[k], abs(k)))
+    total = best[k]
     path = [k]
     for source in reversed(sources[1:]):
         k = source[k]
         path.append(k)
     path.reverse()
-    return tuple((b, k) for b, k in enumerate(path) if not b or k != path[b - 1])
+    return Shifts(total, tuple((b, k) for b, k in enumerate(path) if not b or k != path[b - 1]))
+
+
+def ensembles(parts: tuple[Part, ...], window: int) -> tuple[tuple[Part, ...], ...]:
+    '''Group the parts that play together, directly or through other parts.
+
+    Parts play together when enough of the windows, each `window` ticks long, hold onsets of both.
+    Sounding notes do not count, since the last note of a soloist may sound on under the next.
+    '''
+    struck = {p.index: {n.tick // window for n in p.notes} for p in parts}
+
+    def together(a: Part, b: Part) -> bool:
+        mine, other = struck[a.index], struck[b.index]
+        return len(mine & other) >= TOGETHER_SHARE * min(len(mine), len(other))
+
+    groups: list[tuple[Part, ...]] = []
+    for p in parts:
+        joined = (p,)
+        apart: list[tuple[Part, ...]] = []
+        for group in groups:
+            if any(together(p, q) for q in group):
+                joined += group
+            else:
+                apart.append(group)
+        groups = [*apart, joined]
+    return tuple(groups)
+
+
+def shift_parts(song: Song, part_shifts: Mapping[int, int]) -> Song:
+    '''Keep the parts in `part_shifts`, each shifted by its semitones.'''
+    return replace(
+        song,
+        parts=tuple(
+            replace(p, notes=tuple(replace(n, pitch=n.pitch + k) for n in p.notes))
+            for p in song.parts
+            if (k := part_shifts.get(p.index)) is not None
+        ),
+    )
+
+
+def melody_line(song: Song, melody: frozenset[int], tolerance: int) -> tuple[Note, ...]:
+    '''The skyline of the `melody` parts, or of the whole song when `melody` is empty.'''
+    chosen = tuple(n for p in song.parts if p.index in melody for n in p.notes)
+    return skyline(chosen if melody else song.notes, tolerance)
+
+
+def choose_part_shifts(
+    song: Song, melody: frozenset[int], lowest: int, beat: int, tolerance: int, *, octaves: bool
+) -> dict[int, int]:
+    '''Shift each ensemble by the octaves that `choose_transposes` can fit best, by part index.
+
+    Soloists taking turns may play an octave apart, so that one shift for both leaves one of them
+    outside the range. The largest ensemble stays, or the largest one with a `melody` part, and
+    the others are placed in turn. An ensemble moves only when that saves a compromise other than a
+    larger shift. Saving one note is enough, since a part that moves whole keeps its intervals.
+    '''
+
+    def cost(part_shifts: dict[int, int]) -> tuple[int, int, int]:
+        moved = shift_parts(song, part_shifts)
+        line = melody_line(moved, melody, tolerance)
+        return choose_transposes(moved.notes, line, lowest, beat, octaves=octaves).cost[:3]
+
+    # The first signature may be a pickup of one beat, in which two hands strike in turn.
+    window = max(song.time_signature[0] * beat, 4 * song.ticks_per_beat)
+    first, *others = sorted(
+        ensembles(song.parts, window),
+        key=lambda parts: (
+            melody.isdisjoint(p.index for p in parts),
+            -sum(len(p.notes) for p in parts),
+        ),
+    )
+    chosen = {p.index: 0 for p in first}
+    for parts in others:
+        # The first of equal costs wins, so an ensemble stays on ties.
+        candidates = (chosen | {p.index: k for p in parts} for k in (0, -12, 12, -24, 24))
+        chosen = min(candidates, key=cost)
+    return chosen
 
 
 def shift_at(transposes: tuple[tuple[int, int], ...], beat: int) -> int:
@@ -694,18 +782,21 @@ def arrange(
     hold: bool = False,
     uniform: bool = False,
     octaves: bool = False,
-    melody: tuple[Part, ...] = (),
+    melody: frozenset[int] = frozenset(),
 ) -> Chart:
     '''With `hold`, a key stays down until its note ends or the key is pressed again.
     With `uniform`, every beat shares one grid. With `octaves`, passages move by whole octaves
-    into the range. The skyline of the `melody` parts, or of the whole song, is the melody.'''
+    into the range. The skyline of the parts with the indices in `melody`, or of the whole song, is
+    the melody.'''
     tpb = song.ticks_per_beat
     numerator, denominator = song.time_signature
     beat = tpb * 4 // denominator
     tolerance = tpb // 32
     lowest = instrument.lowest
-    line = skyline(tuple(n for p in melody for n in p.notes) or song.notes, tolerance)
-    transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves)
+    part_shifts = choose_part_shifts(song, melody, lowest, beat, tolerance, octaves=octaves)
+    song = shift_parts(song, part_shifts)
+    line = melody_line(song, melody, tolerance)
+    transposes = choose_transposes(song.notes, line, lowest, beat, octaves=octaves).transposes
     notes = drop_folds(song.notes, line, transposes, lowest, beat, tolerance)
     notes = drop_doublings(notes, line, lowest, beat)
     notes = tuple(replace(n, pitch=fold(n.pitch, lowest)) for n in notes)
@@ -758,6 +849,7 @@ def arrange(
         beat_ticks=beat,
         beats_per_bar=numerator,
         transposes=tuple((Fraction(b), k) for b, k in transposes),
+        part_shifts=tuple(sorted((i, k) for i, k in part_shifts.items() if k)),
         folded_melody=tuple(sorted(folded_melody)),
         song=song,
         instrument=instrument,
@@ -831,6 +923,7 @@ def render(chart: Chart, title: str, *, human: bool = False) -> str:
         f', {k:+d} from bar {b // numerator + 1} beat {b % numerator + 1}'
         for b, k in ((int(at), k) for at, k in chart.transposes[1:])
     )
+    changes += ''.join(f', part {i} by another {k:+d}' for i, k in chart.part_shifts)
     return (
         f'# {title}\n\n'
         f'{start} BPM, {numerator}/{denominator}, {chart.beat_ticks} ticks per beat, {slot}'
@@ -911,11 +1004,11 @@ def pitch_name(pitch: int) -> str:
     return f'{PITCH_NAMES[pitch % 12]}{pitch // 12 - 1}'
 
 
-def describe(index: int, part: Part) -> str:
+def describe(part: Part) -> str:
     pitches = [n.pitch for n in part.notes]
     program = '' if part.program is None else f', program {part.program}'
     return (
-        f'{index}: {part.name or '(unnamed)'}, channel {part.channel}{program}, '
+        f'{part.index}: {part.name or '(unnamed)'}, channel {part.channel}{program}, '
         f'{len(pitches)} notes, {pitch_name(min(pitches))} to {pitch_name(max(pitches))}'
     )
 
@@ -960,7 +1053,9 @@ def main() -> None:
         help='play on the ukulele, C4 to B5, with the accompaniment on its chord keys or as notes',
     )
     parser.add_argument(
-        '--octaves', action='store_true', help='move passages by whole octaves into the range'
+        '--octaves',
+        action='store_true',
+        help='move passages by whole octaves into the range',
     )
     parser.add_argument(
         '--hold', action='store_true', help='hold keys for the note durations, for sustaining'
@@ -992,7 +1087,7 @@ def main() -> None:
     if not song.notes:
         parser.error('the input has no notes')
     if args.list_parts:
-        print('\n'.join(describe(i, p) for i, p in enumerate(song.parts)))
+        print('\n'.join(describe(p) for p in song.parts))
         return
     parts: tuple[int, ...] | None = args.parts and tuple(sorted(set(args.parts)))
     melody: tuple[int, ...] | None = args.melody and tuple(sorted(set(args.melody)))
@@ -1001,7 +1096,6 @@ def main() -> None:
             parser.error(f'the input has parts 0 to {len(song.parts) - 1}')
     if parts and melody and not set(melody) <= set(parts):
         parser.error('--melody takes parts among --parts')
-    melody_parts = tuple(song.parts[i] for i in melody or ())
     if parts:
         song = replace(song, parts=tuple(song.parts[i] for i in parts))
     human: bool = args.human
@@ -1025,7 +1119,7 @@ def main() -> None:
         hold=args.hold,
         uniform=human,
         octaves=args.octaves,
-        melody=melody_parts,
+        melody=frozenset(melody or ()),
     )
     chart_path: Path = args.output or default_chart_path(
         source, args.max_keys, tag, args.octaves, args.hold, parts, melody, human

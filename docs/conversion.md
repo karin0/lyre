@@ -19,9 +19,13 @@ Trained models find the melody more reliably. They would add a machine learning 
 
 The order of the costs follows from what each compromise does to the music. A note on a black key has to change its pitch class, while a note outside the range only changes its octave, so black keys weigh more. A melody folded at the edge of the range breaks its intervals, while a folded accompaniment mostly keeps its harmony, so the melody weighs more than the other notes.
 
+Soloists who take turns may play an octave apart, and a shift for the whole song then leaves one of them outside the range. The parts that strike in the same bars form an ensemble, and each ensemble gets its own octave. Comparing the time for which the parts sound was rejected, since the hands of an accompaniment can strike in turn without sounding together, and the last note of a soloist can sound on under the next one. A whole part moves even to save a single note, unlike a passage, since it does not leap within the tune. For the same reason it moves by default, while passages move only with `--octaves`.
+
+Any accompaniment joins all parts into one ensemble. Giving each soloist an octave of their own over a shared accompaniment has not been tried, since no song needed it so far.
+
 `--octaves` lets a passage move by whole octaves. It is an option, since it also moves passages whose skyline is the bass or an inner voice, and only listening tells whether the result is better.
 
-Several beats often tie as the place to change the shift. Moving the change to the longest gap between melody notes, and to a bar line among equal gaps, was tried and rejected. The longest gap can come before the last chord of a phrase, which then takes the shift of the next phrase and loses its top note.
+Several beats often tie as the place to change the shift. Moving the change to the longest gap between melody notes, and to a bar line among equal gaps, was tried and rejected. The longest gap can come before the last chord of a phrase, which then takes the shift of the next phrase and loses its top note. Allowing a change by octaves only where the melody rests for a beat was rejected as well. In most songs hardly any of the changes that `--octaves` makes fall on such a rest, and a soloist can enter under the last note of another without one.
 
 ## Folding note by note
 

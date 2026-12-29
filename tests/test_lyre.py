@@ -1,3 +1,4 @@
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -7,18 +8,25 @@ import pytest
 import lyre
 import play
 
-from lyre import Chart, Note, Part, Song
+from lyre import Chart, Instrument, Note, Part, Song
 
 TPB = 480
 KEY_OF = {p: k for k, p in lyre.LYRE.pitches.items()}
 
 
 def song(notes: tuple[Note, ...], tempos: tuple[tuple[int, int], ...] = ((0, 500_000),)) -> Song:
-    return Song((Part('', 0, None, notes),), TPB, tempos, (4, 4))
+    return Song((Part(0, '', 0, None, notes),), TPB, tempos, (4, 4))
 
 
 def tap(tick: int, pitch: int) -> Note:
     return Note(tick, pitch, tick + TPB // 4)
+
+
+def transposes(
+    notes: tuple[Note, ...], instrument: Instrument, *, octaves: bool = False
+) -> tuple[tuple[int, int], ...]:
+    line = lyre.skyline(notes, TPB // 32)
+    return lyre.choose_transposes(notes, line, instrument.lowest, TPB, octaves=octaves).transposes
 
 
 def chart(
@@ -31,6 +39,7 @@ def chart(
         TPB,
         4,
         ((Fraction(0), 0),),
+        (),
         (),
         song(()),
         lyre.LYRE,
@@ -45,9 +54,7 @@ def test_key_map_covers_white_keys_c3_to_b5():
 
 def test_g_major_moves_to_c_major():
     g_major = tuple(tap(i * TPB, p) for i, p in enumerate((55, 57, 59, 60, 62, 64, 66, 67)))
-    assert lyre.choose_transposes(
-        g_major, lyre.skyline(g_major, TPB // 32), lyre.LYRE.lowest, TPB
-    ) == ((0, 5),)
+    assert transposes(g_major, lyre.LYRE) == ((0, 5),)
 
 
 G_MAJOR = (55, 57, 59, 60, 62, 64, 67, 66)
@@ -69,9 +76,7 @@ def test_key_change_shifts_the_passage_after_it():
 def test_brief_chromatic_passage_keeps_the_shift():
     pitches = G_MAJOR * 4 + A_FLAT_MAJOR + G_MAJOR * 4
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB) == (
-        (0, 5),
-    )
+    assert transposes(notes, lyre.LYRE) == ((0, 5),)
 
 
 def test_out_of_range_is_folded_by_octaves():
@@ -161,9 +166,7 @@ def test_black_keys_outweigh_octave_folds():
     # but puts the C on a black key; shifting by 17 folds two notes and keeps every key white.
     pitches = (50, 52, 55, 59) * 5 + (60, 64, 66, 67, 71)
     g_major = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
-    assert lyre.choose_transposes(
-        g_major, lyre.skyline(g_major, TPB // 32), lyre.HORN.lowest, TPB
-    ) == ((0, 17),)
+    assert transposes(g_major, lyre.HORN) == ((0, 17),)
 
 
 @pytest.mark.parametrize('length', [0, TPB // 4])
@@ -176,9 +179,7 @@ def test_horn_folds_the_accompaniment_before_the_melody(length: int):
         for i, top in enumerate(melody)
         for p in (48, 52, 55, top)
     )
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB) == (
-        (0, 0),
-    )
+    assert transposes(notes, lyre.HORN) == ((0, 0),)
 
 
 def test_held_melody_folds_after_the_arpeggio_under_it():
@@ -193,9 +194,7 @@ def test_held_melody_folds_after_the_arpeggio_under_it():
             *(tap(i * TPB + j * TPB // 4, p) for j, p in enumerate((43, 47, 50), 1)),
         )
     )
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB) == (
-        (0, -12),
-    )
+    assert transposes(notes, lyre.LYRE) == ((0, -12),)
 
 
 # Two bars of C major in C3..B3, then two in C5..B5, one note per beat. On the horn, a single shift
@@ -205,10 +204,8 @@ LOW_THEN_HIGH = (48, 50, 52, 53, 55, 57, 59, 55, 72, 74, 76, 77, 79, 81, 83, 79)
 
 def test_octaves_move_a_passage_across_the_edge_of_the_range():
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(LOW_THEN_HIGH))
-    transposes = lyre.choose_transposes(
-        notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB, octaves=True
-    )
-    assert transposes == ((0, 12), (8, 0))
+    moved = transposes(notes, lyre.HORN, octaves=True)
+    assert moved == ((0, 12), (8, 0))
 
 
 def test_octaves_charge_a_change_by_two_octaves_twice():
@@ -219,17 +216,105 @@ def test_octaves_charge_a_change_by_two_octaves_twice():
     around = tuple((48, 60, 72, 83, 71, 59)[i % 6] for i in range(2 * count))
     pitches = around + tuple((24, 26, 28, 29, 31, 33)[i % 6] for i in range(count)) + around
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(pitches))
-    transposes = lyre.choose_transposes(
-        notes, lyre.skyline(notes, TPB // 32), lyre.LYRE.lowest, TPB, octaves=True
+    moved = transposes(notes, lyre.LYRE, octaves=True)
+    assert moved == ((0, 0),)
+
+
+# Four bars, one note per beat, over C4..E5 and with its phrase an octave higher.
+SOLO = (60, 62, 64, 67, 69, 71, 72, 74, 76, 74, 72, 71, 69, 67, 64, 62)
+
+
+def solo(index: int, bar: int, octave: int) -> Part:
+    notes = tuple(tap((4 * bar + i) * TPB, p + 12 * octave) for i, p in enumerate(SOLO))
+    return Part(index, '', index, None, notes)
+
+
+def pitches_of(chart: Chart) -> list[int]:
+    return [chart.instrument.pitches[k] for _, keys in chart.events for k, _ in keys]
+
+
+def band(*parts: Part) -> Song:
+    return Song(parts, TPB, ((0, 500_000),), (4, 4))
+
+
+def test_a_soloist_taking_turns_moves_as_a_whole():
+    # The second soloist enters on the last beat of the first one, an octave higher, and leaves
+    # the horn for less than two changes of shift would cost.
+    low, high = solo(0, 0, 0), solo(1, 4, 1)
+    last = low.notes[-1]
+    low = replace(low, notes=(*low.notes[:-1], replace(last, end=last.tick + 3 * TPB // 2)))
+    again = replace(low, notes=low.notes + solo(0, 8, 0).notes)
+    song = band(again, high)
+    chart = lyre.arrange(song, instrument=lyre.HORN)
+    assert pitches_of(chart) == [*SOLO, *SOLO, *SOLO]
+    assert chart.part_shifts == ((1, -12),)
+    assert chart.folded_melody == ()
+    assert 'transposed +0 semitones, part 1 by another -12.' in lyre.render(chart, 't')
+
+
+def test_a_soloist_in_the_range_stays():
+    song = band(solo(0, 0, 0), solo(1, 4, 1))
+    assert lyre.arrange(song).part_shifts == ()
+
+
+def test_parts_that_play_together_move_together():
+    # The hands of a waltz strike in turn. A flute doubles the oboe that takes turns with them.
+    bass = Part(0, '', 0, None, tuple(tap(3 * i * TPB, 48) for i in range(8)))
+    chords = Part(
+        1, '', 1, None, tuple(tap((3 * i + j) * TPB, 64) for i in range(8) for j in (1, 2))
     )
-    assert transposes == ((0, 0),)
+    oboe, flute = solo(2, 6, 0), solo(3, 6, 1)
+    groups = lyre.ensembles((bass, chords, oboe, flute), 3 * TPB)
+    assert sorted(sorted(p.index for p in g) for g in groups) == [[0, 1], [2, 3]]
+
+
+def test_hands_striking_in_turn_after_a_pickup_bar_move_together():
+    # A bass and chords on alternate beats, in a file that starts with a bar of 1/4. The bass lies
+    # below the horn.
+    bass = Part(0, '', 0, None, tuple(tap(2 * i * TPB, 48) for i in range(16)))
+    chords = Part(1, '', 1, None, tuple(n for i in range(16) for n in chord(2 * i + 1, 60, 83)))
+    song = Song((bass, chords), TPB, ((0, 500_000),), (1, 4))
+    assert lyre.arrange(song, instrument=lyre.HORN).part_shifts == ()
+
+
+def test_soloists_trading_bars_get_octaves_of_their_own():
+    # Each soloist plays every other bar, holding its last note into the bar of the other.
+    def trade(index: int, first: int) -> Part:
+        notes = tuple(
+            replace(n, tick=(8 * i + 4 * first + j) * TPB, end=(8 * i + 4 * first + j) * TPB + 500)
+            for i in range(4)
+            for j, n in enumerate(chord(0, *(p + 12 * index for p in (60, 64, 67, 72))))
+        )
+        return Part(index, '', index, None, notes)
+
+    chart = lyre.arrange(band(trade(0, 0), trade(1, 1)), instrument=lyre.HORN)
+    assert chart.part_shifts == ((1, -12),)
+
+
+def test_the_melody_part_keeps_its_octave():
+    # The accompaniment of the melody part has more notes, and only their own order would move it.
+    low = solo(0, 0, 0)
+    low = replace(low, notes=low.notes + solo(0, 8, 0).notes)
+    song = band(low, solo(1, 4, 1))
+    chart = lyre.arrange(song, instrument=lyre.HORN, melody=frozenset({1}))
+    assert chart.part_shifts == ((0, 12),)
+
+
+def test_notes_outside_the_melody_parts_do_not_count_as_melody():
+    # The middle soloist has a D6 in each chord. Folding it costs less than folding the melody.
+    first = tuple(tap(i * TPB, (60, 72, 83)[i % 3]) for i in range(60))
+    chords = tuple(n for i in range(8) for n in chord(60 + i, 60, 62, 64, 86))
+    last = tuple(tap((68 + i) * TPB, (60, 72, 83)[i % 3]) for i in range(12))
+    parts = (Part(i, '', i, None, notes) for i, notes in enumerate((first, chords, last)))
+    chart = lyre.arrange(band(*parts), instrument=lyre.HORN, melody=frozenset({2}))
+    assert chart.folded_melody == ()
+    assert chart.transposes == ((0, 0),)
+    assert chart.part_shifts == ()
 
 
 def test_without_octaves_a_passage_folds_note_by_note():
     notes = tuple(tap(i * TPB, p) for i, p in enumerate(LOW_THEN_HIGH))
-    assert lyre.choose_transposes(notes, lyre.skyline(notes, TPB // 32), lyre.HORN.lowest, TPB) == (
-        (0, 0),
-    )
+    assert transposes(notes, lyre.HORN) == ((0, 0),)
 
 
 def test_bass_folded_above_a_low_melody_is_dropped():
@@ -380,8 +465,8 @@ def test_horn_keeps_every_key_on_the_upper_rows():
 def test_melody_parts_keep_their_notes_in_the_range():
     # A melody D5 D6 rests while the other hand plays D3 E3, which the skyline then holds. Keeping
     # the octave of the melody pushes the accompaniment below C3.
-    melody = Part('', 0, None, (tap(0, 74), tap(TPB, 86)))
-    accompaniment = Part('', 1, None, (tap(2 * TPB, 50), tap(3 * TPB, 52)))
+    melody = Part(0, '', 0, None, (tap(0, 74), tap(TPB, 86)))
+    accompaniment = Part(1, '', 1, None, (tap(2 * TPB, 50), tap(3 * TPB, 52)))
     both = Song((melody, accompaniment), TPB, ((0, 500_000),), (4, 4))
 
     def octave(chart: Chart) -> int:
@@ -389,7 +474,7 @@ def test_melody_parts_keep_their_notes_in_the_range():
         return chart.instrument.pitches[high] - chart.instrument.pitches[low]
 
     assert octave(lyre.arrange(both)) == 0
-    assert octave(lyre.arrange(both, melody=(melody,))) == 12
+    assert octave(lyre.arrange(both, melody=frozenset({0}))) == 12
 
 
 def chord(beat: float, *pitches: int) -> tuple[Note, ...]:
@@ -401,7 +486,7 @@ C_CHORD = (60, 64, 67)
 
 def strums(notes: tuple[Note, ...], signature: tuple[int, int] = (4, 4)) -> list[tuple[float, str]]:
     '''The time in beats of the time signature and the key of each chord key struck.'''
-    source = Song((Part('', 0, None, notes),), TPB, ((0, 500_000),), signature)
+    source = Song((Part(0, '', 0, None, notes),), TPB, ((0, 500_000),), signature)
     chart = lyre.arrange(source, instrument=lyre.UKULELE_CHORDS)
     return [(float(at), k) for at, keys in chart.events for k, _ in keys if k in 'QWERTYU']
 
@@ -667,7 +752,7 @@ def test_parts_split_tracks_and_channels_without_drums(tmp_path: Path):
         ('Band', 1, None),
         ('Band', 3, 40),
     ]
-    assert lyre.describe(2, parts[2]) == '2: Band, channel 3, program 40, 1 notes, C5 to C5'
+    assert lyre.describe(parts[2]) == '2: Band, channel 3, program 40, 1 notes, C5 to C5'
 
 
 def test_hold_keeps_keys_down_until_the_note_ends_or_the_key_repeats():
