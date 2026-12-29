@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
@@ -37,6 +37,7 @@ POLL = 0.02
 # a move much shorter than the 1/60 s of a frame.
 RANDOM_SHARE = 0.2
 RANDOM_LIMIT = 0.03
+RANDOM_ROWS = 8
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
@@ -118,6 +119,23 @@ def parse_chart(text: str) -> Chart:
     return Chart(tuple(notes), tuple(slots), time_signature, int(header[4]) if header[4] else None)
 
 
+def pink_noise(generator: random.Random) -> Iterator[float]:
+    '''Random numbers from -1 to 1 that drift like the timing of a person, with a spread of 0.5.
+
+    A person who plays early stays early for some notes. The deviations have a 1/f spectrum
+    (Hennig et al. 2011, doi:10.1371/journal.pone.0026457), which the Voss-McCartney algorithm
+    approximates by a sum of rows. Row 0 changes at every number and row k at every 2**k-th.
+    '''
+    rows = [generator.uniform(-1, 1) for _ in range(RANDOM_ROWS)]
+    # A uniform number from -1 to 1 has a variance of 1/3.
+    scale = 0.5 / math.sqrt(RANDOM_ROWS / 3)
+    for i in itertools.count(1):
+        yield max(-1, min(sum(rows) * scale, 1))
+        trailing_zeros = (i & -i).bit_length() - 1
+        for row in (0, min(trailing_zeros + 1, RANDOM_ROWS - 1)):
+            rows[row] = generator.uniform(-1, 1)
+
+
 def randomize(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
     '''Move each moment with a press or a release a little, the same way for the same seed.
 
@@ -127,9 +145,9 @@ def randomize(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
     '''
     moments = sorted({at for press, release, _ in notes for at in (press, release)})
     gaps = [math.inf, *(after - at for at, after in itertools.pairwise(moments)), math.inf]
-    generator = random.Random(seed)  # noqa: S311 (the timing of notes is no secret)
+    noise = pink_noise(random.Random(seed))  # noqa: S311 (the timing of notes is no secret)
     moved = {
-        at: at + min(RANDOM_SHARE * min(gap), RANDOM_LIMIT) * generator.uniform(-1, 1)
+        at: at + min(RANDOM_SHARE * min(gap), RANDOM_LIMIT) * next(noise)
         for at, gap in zip(moments, itertools.pairwise(gaps), strict=True)
     }
     return tuple((moved[press], moved[release], key) for press, release, key in notes)

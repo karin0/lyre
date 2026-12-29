@@ -1,6 +1,8 @@
 import argparse
 import io
+import itertools
 import math
+import statistics
 import threading
 
 from collections.abc import Callable
@@ -296,6 +298,16 @@ def test_random_moves_are_small_and_differ_by_seed():
         assert limit * 0.9 < max(moves) <= limit + 1e-9
         assert -limit - 1e-9 <= min(moves) < -limit * 0.9
     assert play.randomize(notes, 7) == seeds[7]
+
+
+def test_random_moves_drift_from_note_to_note():
+    # Independent moves would change by 1.41 times their own spread from one note to the next.
+    notes = tuple((at, at, 'A') for at in range(5000))
+    moves = [press - at for at, (press, _, _) in enumerate(play.randomize(notes, 1))]
+    spread = statistics.pstdev(moves)
+    assert spread == pytest.approx(play.RANDOM_LIMIT / 2, rel=0.15)
+    changes = statistics.pstdev([b - a for a, b in itertools.pairwise(moves)])
+    assert 0.6 < changes / spread < 0.85
 
 
 def test_random_moves_keep_chords_and_legato_together():
