@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
@@ -38,12 +38,6 @@ POLL = 0.02
 # which hides a move much shorter than the 1/60 s of a frame.
 RANDOM_SHARE = 0.2
 RANDOM_LIMIT = 0.03
-RANDOM_ROWS = 8
-# The furthest that --random slows the tempo down and speeds it up, as a share of the tempo.
-# Listeners notice slowing down more.
-SWAY_SLOW = 0.04
-SWAY_FAST = 0.06
-SWAY_PERIOD = (10, 20)  # The shortest and longest seconds of a faster and a slower stretch.
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
@@ -126,57 +120,6 @@ def parse_chart(text: str) -> Chart:
     return Chart(tuple(notes), tuple(slots), time_signature, int(header[4]) if header[4] else None)
 
 
-def pink_noise(generator: random.Random) -> Iterator[float]:
-    '''Random numbers from -1 to 1 that drift like the timing of a person, with a spread of 0.5.
-
-    A person who plays early stays early for some notes. The deviations have a 1/f spectrum
-    (Hennig et al. 2011, doi:10.1371/journal.pone.0026457), which the Voss-McCartney algorithm
-    approximates by a sum of rows. Row 0 changes at every number and row k at every 2**k-th,
-    except that the last row changes as often as the one before it.
-    '''
-    rows = [generator.uniform(-1, 1) for _ in range(RANDOM_ROWS)]
-    # A uniform number from -1 to 1 has a variance of 1/3.
-    scale = 0.5 / math.sqrt(RANDOM_ROWS / 3)
-    for i in itertools.count(1):
-        yield max(-1, min(sum(rows) * scale, 1))
-        trailing_zeros = (i & -i).bit_length() - 1
-        for row in (0, min(trailing_zeros + 1, RANDOM_ROWS - 1)):
-            rows[row] = generator.uniform(-1, 1)
-
-
-def sway(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
-    '''Speed the song up and slow it down smoothly at random, the same way for the same seed.
-
-    A faster stretch and a slower one, in either order, make up for each other, so the song is back
-    on the chart after each pair.
-    '''
-    # A text gives other numbers than the same seed gives `randomize`.
-    generator = random.Random(f'sway {seed}')  # noqa: S311 (the timing of notes is no secret)
-    end = max((release for _, release, _ in notes), default=0)
-    # The most that a second of the chart may shrink and grow.
-    shrink, grow = 1 - 1 / (1 + SWAY_FAST), 1 / (1 - SWAY_SLOW) - 1
-    knots, shifts = [0.0], [0.0]
-    while knots[-1] <= end:
-        first, second = (generator.uniform(*SWAY_PERIOD) for _ in range(2))
-        depth = generator.uniform(0.5, 1)
-        sign = generator.choice((-1, 1))
-        away_limit, back_limit = (shrink, grow) if sign < 0 else (grow, shrink)
-        # The stretch with the lower limit lasts longer, so that both can reach their limits.
-        away = first * back_limit / (shrink + grow)
-        back = second * away_limit / (shrink + grow)
-        # The steepest slope of a half cosine of height h over t seconds is h * pi / (2 * t).
-        height = depth * min(away_limit * away, back_limit * back) * 2 / math.pi
-        knots += [knots[-1] + away, knots[-1] + away + back]
-        shifts += [sign * height, 0]
-
-    def moved(at: float) -> float:
-        i = bisect.bisect_right(knots, at) - 1
-        share = (at - knots[i]) / (knots[i + 1] - knots[i])
-        return at + shifts[i] + (shifts[i + 1] - shifts[i]) * (1 - math.cos(math.pi * share)) / 2
-
-    return tuple((moved(press), moved(release), key) for press, release, key in notes)
-
-
 def randomize(notes: tuple[Note, ...], seed: int, speed: float = 1) -> tuple[Note, ...]:
     '''Move each moment with a press a little, the same way for the same seed.
 
@@ -184,12 +127,18 @@ def randomize(notes: tuple[Note, ...], seed: int, speed: float = 1) -> tuple[Not
     moves in proportion to its place between them, so it stays between them, and a key released
     where the next one is pressed still is. Each moment moves from its own time in the chart, so the
     moves do not add up over the song. RANDOM_LIMIT holds for the notes played at `speed`.
+
+    The moves are independent, since moves that drift from note to note, as those of a person do,
+    are hardly heard.
     '''
     presses = sorted({press for press, _, _ in notes})
     gaps = [math.inf, *(after - at for at, after in itertools.pairwise(presses)), math.inf]
-    noise = pink_noise(random.Random(seed))  # noqa: S311 (the timing of notes is no secret)
+    generator = random.Random(seed)  # noqa: S311 (the timing of notes is no secret)
     limit = RANDOM_LIMIT * speed
-    moves = [min(RANDOM_SHARE * min(gap), limit) * next(noise) for gap in itertools.pairwise(gaps)]
+    moves = [
+        min(RANDOM_SHARE * min(gap), limit) * generator.uniform(-1, 1)
+        for gap in itertools.pairwise(gaps)
+    ]
 
     def moved(at: float) -> float:
         i = bisect.bisect_right(presses, at) - 1
@@ -428,7 +377,7 @@ def main() -> None:
         nargs='?',
         const=secrets.randbelow(1_000_000),
         metavar='SEED',
-        help='vary the tempo and the notes a little at random, as a hand does, and print the seed, '
+        help='press the notes a little early or late at random, and print the seed, '
         'which plays the song the same way when given here',
     )
     args = parser.parse_args()
@@ -446,9 +395,7 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
     # Moving the whole song before the cut gives a passage the same moves from any start.
-    moved = chart.notes
-    if args.seed is not None:
-        moved = randomize(sway(moved, args.seed), args.seed, args.speed)
+    moved = chart.notes if args.seed is None else randomize(chart.notes, args.seed, args.speed)
     notes = tuple(
         note for note, (press, _, _) in zip(moved, chart.notes, strict=True) if press >= start
     )

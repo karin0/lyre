@@ -353,38 +353,13 @@ def test_random_moves_keep_their_limit_at_any_speed(speed: float):
     assert -0.03 - 1e-9 <= min(moves) < -0.027
 
 
-def test_random_tempo_stays_within_its_limits_and_returns_to_the_chart():
-    # Two hours, over which even small errors of the tempo would add up.
-    step = 0.5
-    notes = tuple((i * step, i * step, 'A') for i in range(14400))
-    swayed = play.sway(notes, 1)
-    tempos = [step / (after - at) for (at, _, _), (after, _, _) in itertools.pairwise(swayed)]
-    assert 0.96 - 1e-9 <= min(tempos) < 0.965
-    assert 1.055 < max(tempos) <= 1.06 + 1e-9
-    shifts = [after - at for (at, _, _), (after, _, _) in zip(notes, swayed, strict=True)]
-    assert max(map(abs, shifts)) < 0.31
-    # The tempo of one note is close to that of the next, unlike a pause.
-    assert max(abs(b - a) for a, b in itertools.pairwise(tempos)) < 0.03
-    assert play.sway(notes, 1) == swayed
-    assert play.sway(notes, 2) != swayed
-
-
-def test_random_tempo_keeps_chords_and_legato_together():
-    notes = ((4, 5, 'A'), (4, 4, 'S'), (5, 6, 'D'))
-    (a_down, a_up, _), (s_down, _, _), (d_down, _, _) = moved = play.sway(notes, 1)
-    assert a_down == s_down
-    assert a_up == d_down
-    assert moved != notes
-
-
-def test_random_moves_drift_from_note_to_note():
-    # Independent moves would change by 1.41 times their own spread from one note to the next.
+def test_random_moves_are_independent():
+    # The change between two independent moves spreads 1.41 times as far as the moves themselves.
     notes = tuple((at, at, 'A') for at in range(5000))
     moves = [press - at for at, (press, _, _) in enumerate(play.randomize(notes, 1))]
-    spread = statistics.pstdev(moves)
-    assert spread == pytest.approx(play.RANDOM_LIMIT / 2, rel=0.15)
-    changes = statistics.pstdev([b - a for a, b in itertools.pairwise(moves)])
-    assert 0.6 < changes / spread < 0.85
+    changes = [b - a for a, b in itertools.pairwise(moves)]
+    ratio = statistics.pstdev(changes) / statistics.pstdev(moves)
+    assert ratio == pytest.approx(math.sqrt(2), rel=0.05)
 
 
 def test_random_releases_stay_between_presses_and_do_not_limit_their_moves():
@@ -452,9 +427,7 @@ def test_printed_seed_repeats_the_performance_from_any_start(
 
 
 @pytest.mark.usefixtures('toggles')
-def test_random_varies_both_the_tempo_and_the_notes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_random_moves_follow_the_speed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     played: list[tuple[play.Note, ...]] = []
 
     def record(notes: tuple[play.Note, ...], *_: object) -> bool:
@@ -465,7 +438,7 @@ def test_random_varies_both_the_tempo_and_the_notes(
     play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5')
     play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5', '-r', '1')
     plain, varied = played
-    assert varied == play.randomize(play.sway(plain, 1), 1, 0.5)
+    assert varied == play.randomize(plain, 1, 0.5)
 
 
 def test_random_is_rejected_when_stepping(

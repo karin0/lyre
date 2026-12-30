@@ -72,7 +72,7 @@ Put them after the chart, such as `uv run play.py song.md -s 1.2 -r`.
 | `-s 1.2` | Play faster, or slower with a number below 1. |
 | `-f 1:23` | Start from this time of the song. |
 | `-f b15:3` | Start from bar 15 beat 3, as a MIDI editor counts them. `b15` and `b15:3:240` (with ticks) work as well. |
-| `-r` | Vary the timing slightly, so that it sounds more like a person. Leave it out when you play with others, since the song can drift by up to about 0.3 seconds. |
+| `-r` | Press each note slightly early or late at random, like an unsteady hand. |
 | `-r 482913` | Repeat a variation by the seed that `-r` printed. |
 
 ### Pressing the rhythm yourself
