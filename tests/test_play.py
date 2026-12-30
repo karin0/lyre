@@ -301,6 +301,25 @@ def test_random_moves_are_small_and_differ_by_seed():
     assert play.randomize(notes, 7) == seeds[7]
 
 
+@pytest.mark.parametrize('speed', [0.5, 2])
+def test_random_moves_keep_their_limits_at_any_speed(
+    speed: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Notes 1 s apart in the chart, so a fifth of the gap allows more than 30 ms at both speeds.
+    moves: list[float] = []
+
+    def record(notes: tuple[play.Note, ...], *arguments: object) -> bool:
+        assert arguments[-1] == speed
+        moves.extend((press - at) / speed for at, (press, _, _) in enumerate(notes))
+        return False
+
+    monkeypatch.setattr(play, 'play', record)
+    for seed in range(200):
+        play_chart(monkeypatch, tmp_path / 'song.md', '-r', str(seed), '-s', str(speed))
+    assert 0.027 < max(moves) <= 0.03 + 1e-9
+    assert -0.03 - 1e-9 <= min(moves) < -0.027
+
+
 def test_random_moves_drift_from_note_to_note():
     # Independent moves would change by 1.41 times their own spread from one note to the next.
     notes = tuple((at, at, 'A') for at in range(5000))
