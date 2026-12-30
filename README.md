@@ -17,7 +17,7 @@ uv run lyre.py song.mid --melody 0                  # writes song.melody0.md
 uv run play.py song.md                              # plays song.md in the focused window
 uv run play.py song.md -f 1:23                      # plays song.md from 1:23
 uv run play.py song.md -f b15:3                     # plays song.md from bar 15 beat 3
-uv run play.py song.md -r                           # moves the notes a little at random
+uv run play.py song.md -r                           # varies the timing a little at random
 ./check.sh                                          # ruff, pyright, pytest
 ```
 
@@ -94,7 +94,7 @@ The terminal shows the position and the length of the song up to its last note, 
 
 `-s` multiplies every tempo of the chart, such as `-s 0.8` to play it slower, while `REPRESS_GAP` and the second before the start keep their length. The position, the length and `-f` always count time at the tempo of the chart, so a position means the same place in the song at every speed.
 
-`-r`, or `--random`, moves the notes a little at random, so the song sounds slightly different each time, as if played by hand. It prints a seed such as `seed 482913`, and `-r 482913` plays the same chart the same way again at the same speed, from any start. A note moves by up to a fifth of the shorter gap beside it, and by at most 30 ms at any speed, so a fast run stays even and the song keeps its tempo. Neighbouring notes tend to move the same way, as a player who is early stays early for some notes. The keys of a chord move together. `-r` cannot be combined with `-k`, where your own presses set the timing.
+`-r`, or `--random`, varies the timing a little at random, so the song sounds slightly different each time, as if played by hand. It prints a seed such as `seed 482913`, and `-r 482913` plays the same chart the same way again at the same speed, from any start. The tempo slows down by up to 4% and speeds up by up to 6%, in smooth stretches that make up for each other every 10 to 20 seconds of the chart. The song may be up to about 0.3 seconds of the chart early or late in between, so leave `-r` out to play along with others or with a recording. Each note also moves by up to a fifth of the shorter gap beside it, and by at most 30 ms at any speed, so a fast run stays even. Neighbouring notes tend to move the same way, as a player who is early stays early for some notes. The keys of a chord move together. `-r` cannot be combined with `-k`, where your own presses set the timing.
 
 With `-k`, each press of `K`, `,` or space sends the next key or chord after the releases before it, `REPRESS_GAP` later where it repeats a key released just then, rests are skipped, `` ` `` quits, and Scroll Lock has no effect. While it waits for a trigger, it shows the position of the latest press. The releases after the last press need one more trigger.
 

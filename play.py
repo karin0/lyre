@@ -40,6 +40,11 @@ POLL = 0.02
 RANDOM_SHARE = 0.2
 RANDOM_LIMIT = 0.03
 RANDOM_ROWS = 8
+# The furthest that --random slows the tempo down and speeds it up, as a share of the tempo.
+# Listeners notice slowing down more.
+SWAY_SLOW = 0.04
+SWAY_FAST = 0.06
+SWAY_PERIOD = (10, 20)  # The shortest and longest seconds of a faster and a slower stretch.
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
@@ -137,6 +142,39 @@ def pink_noise(generator: random.Random) -> Iterator[float]:
         trailing_zeros = (i & -i).bit_length() - 1
         for row in (0, min(trailing_zeros + 1, RANDOM_ROWS - 1)):
             rows[row] = generator.uniform(-1, 1)
+
+
+def sway(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
+    '''Speed the song up and slow it down smoothly at random, the same way for the same seed.
+
+    A faster stretch and a slower one, in either order, make up for each other, so the song is back
+    on the chart after each pair.
+    '''
+    # A text gives other numbers than the same seed gives `randomize`.
+    generator = random.Random(f'sway {seed}')  # noqa: S311 (the timing of notes is no secret)
+    end = max((release for _, release, _ in notes), default=0)
+    # The most that a second of the chart may shrink and grow.
+    shrink, grow = 1 - 1 / (1 + SWAY_FAST), 1 / (1 - SWAY_SLOW) - 1
+    knots, shifts = [0.0], [0.0]
+    while knots[-1] <= end:
+        first, second = (generator.uniform(*SWAY_PERIOD) for _ in range(2))
+        depth = generator.uniform(0.5, 1)
+        sign = generator.choice((-1, 1))
+        away_limit, back_limit = (shrink, grow) if sign < 0 else (grow, shrink)
+        # The stretch with the lower limit lasts longer, so that both can reach their limits.
+        away = first * back_limit / (shrink + grow)
+        back = second * away_limit / (shrink + grow)
+        # The steepest slope of a half cosine of height h over t seconds is h * pi / (2 * t).
+        height = depth * min(away_limit * away, back_limit * back) * 2 / math.pi
+        knots += [knots[-1] + away, knots[-1] + away + back]
+        shifts += [sign * height, 0]
+
+    def moved(at: float) -> float:
+        i = bisect.bisect_right(knots, at) - 1
+        share = (at - knots[i]) / (knots[i + 1] - knots[i])
+        return at + shifts[i] + (shifts[i + 1] - shifts[i]) * (1 - math.cos(math.pi * share)) / 2
+
+    return tuple((moved(press), moved(release), key) for press, release, key in notes)
 
 
 def randomize(notes: tuple[Note, ...], seed: int, speed: float = 1) -> tuple[Note, ...]:
@@ -265,13 +303,14 @@ def play(
     start: float = 0,
     speed: float = 1,
 ) -> bool:
-    '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`.
+    '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`,
+    or before the first press where --random moved it ahead of `start`.
 
     A pause releases the held keys, and they stay up after it. `show` gets the position
     whenever its second changes. It and `start` are times in the song at its own tempo, while the
     clock and START_DELAY count the seconds of playing at `speed`.
     '''
-    clock = start / speed - START_DELAY
+    clock = min(start, *(press for press, _, _ in notes)) / speed - START_DELAY
     last = time.monotonic()
     shown = -1
 
@@ -371,7 +410,7 @@ def main() -> None:
         nargs='?',
         const=secrets.randbelow(1_000_000),
         metavar='SEED',
-        help='move the notes a little at random, as a hand does, and print the seed, '
+        help='vary the tempo and the notes a little at random, as a hand does, and print the seed, '
         'which plays the song the same way when given here',
     )
     args = parser.parse_args()
@@ -386,7 +425,9 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
     # Moving the whole song before the cut gives a passage the same moves from any start.
-    moved = chart.notes if args.seed is None else randomize(chart.notes, args.seed, args.speed)
+    moved = chart.notes
+    if args.seed is not None:
+        moved = randomize(sway(moved, args.seed), args.seed, args.speed)
     notes = tuple(
         note for note, (press, _, _) in zip(moved, chart.notes, strict=True) if press >= start
     )

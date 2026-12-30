@@ -251,6 +251,16 @@ def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
     )
 
 
+def test_notes_moved_ahead_of_the_start_keep_the_delay(sent: Sent):
+    # Without a longer wait, 0.5 s of the song at a quarter of the speed would use up the delay.
+    shown: list[float] = []
+    notes = ((1.5, 1.5, 'A'), (2, 2, 'S'))
+    play.play(notes, lambda: True, shown.append, start=2, speed=0.25)
+    pressed = [at for at, _, down in sent if down]
+    assert pressed == pytest.approx([play.START_DELAY, play.START_DELAY + 2], abs=play.POLL)
+    assert set(shown) == {2}
+
+
 @pytest.mark.usefixtures('sent')
 def test_position_updates_each_second_of_the_song():
     # The pause at 61 s shows no further position.
@@ -302,22 +312,37 @@ def test_random_moves_are_small_and_differ_by_seed():
 
 
 @pytest.mark.parametrize('speed', [0.5, 2])
-def test_random_moves_keep_their_limits_at_any_speed(
-    speed: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    # Notes 1 s apart in the chart, so a fifth of the gap allows more than 30 ms at both speeds.
-    moves: list[float] = []
-
-    def record(notes: tuple[play.Note, ...], *arguments: object) -> bool:
-        assert arguments[-1] == speed
-        moves.extend((press - at) / speed for at, (press, _, _) in enumerate(notes))
-        return False
-
-    monkeypatch.setattr(play, 'play', record)
-    for seed in range(200):
-        play_chart(monkeypatch, tmp_path / 'song.md', '-r', str(seed), '-s', str(speed))
+def test_random_moves_keep_their_limit_at_any_speed(speed: float):
+    # A fifth of the gap of 1 s allows more than 30 ms at both speeds.
+    notes = tuple((at, at, 'A') for at in range(5000))
+    moved = play.randomize(notes, 1, speed)
+    moves = [(press - at) / speed for at, (press, _, _) in enumerate(moved)]
     assert 0.027 < max(moves) <= 0.03 + 1e-9
     assert -0.03 - 1e-9 <= min(moves) < -0.027
+
+
+def test_random_tempo_stays_within_its_limits_and_returns_to_the_chart():
+    # Two hours, over which even small errors of the tempo would add up.
+    step = 0.5
+    notes = tuple((i * step, i * step, 'A') for i in range(14400))
+    swayed = play.sway(notes, 1)
+    tempos = [step / (after - at) for (at, _, _), (after, _, _) in itertools.pairwise(swayed)]
+    assert 0.96 - 1e-9 <= min(tempos) < 0.965
+    assert 1.055 < max(tempos) <= 1.06 + 1e-9
+    shifts = [after - at for (at, _, _), (after, _, _) in zip(notes, swayed, strict=True)]
+    assert max(map(abs, shifts)) < 0.31
+    # The tempo of one note is close to that of the next, unlike a pause.
+    assert max(abs(b - a) for a, b in itertools.pairwise(tempos)) < 0.03
+    assert play.sway(notes, 1) == swayed
+    assert play.sway(notes, 2) != swayed
+
+
+def test_random_tempo_keeps_chords_and_legato_together():
+    notes = ((4, 5, 'A'), (4, 4, 'S'), (5, 6, 'D'))
+    (a_down, a_up, _), (s_down, _, _), (d_down, _, _) = moved = play.sway(notes, 1)
+    assert a_down == s_down
+    assert a_up == d_down
+    assert moved != notes
 
 
 def test_random_moves_drift_from_note_to_note():
@@ -393,6 +418,22 @@ def test_printed_seed_repeats_the_performance_from_any_start(
     assert later == first[1:]
     check(plain, ((0, 'A'), (1, 'S'), (2, 'D')))
     assert first != plain
+
+
+def test_random_varies_both_the_tempo_and_the_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    played: list[tuple[play.Note, ...]] = []
+
+    def record(notes: tuple[play.Note, ...], *_: object) -> bool:
+        played.append(notes)
+        return False
+
+    monkeypatch.setattr(play, 'play', record)
+    play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5')
+    play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5', '-r', '1')
+    plain, varied = played
+    assert varied == play.randomize(play.sway(plain, 1), 1, 0.5)
 
 
 def test_random_is_rejected_when_stepping(
