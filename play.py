@@ -33,11 +33,10 @@ TOKEN = re.compile(r'<([\d.]+)>|\(([A-Za-z]+)\)|([A-Za-z ])')
 # in one frame. Two frames at the lowest frame rate of 30 fps cover the jitter of a frame.
 REPRESS_GAP = 2 / 30
 POLL = 0.02
-# The furthest that --random moves a moment, as a share of the shorter gap beside it and in seconds
-# of playing. A share under a half keeps the order of the notes. The game reads keys once a frame,
-# which hides a move much shorter than the 1/60 s of a frame.
+# The furthest that --random moves a moment, as a share of the shorter gap beside it. A share under
+# 0.5 keeps the order of the notes. The game reads keys once a frame, which hides a move much
+# shorter than the 1/60 s of a frame.
 RANDOM_SHARE = 0.2
-RANDOM_LIMIT = 0.03
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
@@ -120,24 +119,24 @@ def parse_chart(text: str) -> Chart:
     return Chart(tuple(notes), tuple(slots), time_signature, int(header[4]) if header[4] else None)
 
 
-def randomize(notes: tuple[Note, ...], seed: int, speed: float = 1) -> tuple[Note, ...]:
+def randomize(notes: tuple[Note, ...], seed: int) -> tuple[Note, ...]:
     '''Move each moment with a press a little, the same way for the same seed.
 
     The keys of one moment move together, so a chord stays whole. A release between two presses
     moves in proportion to its place between them, so it stays between them, and a key released
     where the next one is pressed still is. Each moment moves from its own time in the chart, so the
-    moves do not add up over the song. RANDOM_LIMIT holds for the notes played at `speed`.
+    moves do not add up over the song.
 
     The moves are independent, since moves that drift from note to note, as those of a person do,
     are hardly heard.
     '''
     presses = sorted({press for press, _, _ in notes})
-    gaps = [math.inf, *(after - at for at, after in itertools.pairwise(presses)), math.inf]
+    # A song of a single moment has no gap to move in.
+    gaps = [after - at for at, after in itertools.pairwise(presses)] or [0]
     generator = random.Random(seed)  # noqa: S311 (the timing of notes is no secret)
-    limit = RANDOM_LIMIT * speed
     moves = [
-        min(RANDOM_SHARE * min(gap), limit) * generator.uniform(-1, 1)
-        for gap in itertools.pairwise(gaps)
+        RANDOM_SHARE * min(beside) * generator.uniform(-1, 1)
+        for beside in itertools.pairwise((gaps[0], *gaps, gaps[-1]))
     ]
 
     def moved(at: float) -> float:
@@ -395,7 +394,7 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
     # Moving the whole song before the cut gives a passage the same moves from any start.
-    moved = chart.notes if args.seed is None else randomize(chart.notes, args.seed, args.speed)
+    moved = chart.notes if args.seed is None else randomize(chart.notes, args.seed)
     notes = tuple(
         note for note, (press, _, _) in zip(moved, chart.notes, strict=True) if press >= start
     )

@@ -331,10 +331,10 @@ def test_blocked_console_does_not_hold_up_the_player(monkeypatch: pytest.MonkeyP
     assert ''.join(written) == '\r0:01 / 0:09\r0:02 / 0:09\n'
 
 
-def test_random_moves_are_small_and_differ_by_seed():
-    # Gaps of 1 s, 0.1 s and 0.05 s, so the notes may move by 30, 20, 10 and 10 ms.
+def test_random_moves_follow_the_gaps_and_differ_by_seed():
+    # Gaps of 1 s, 0.1 s and 0.05 s, so the notes may move by 200, 20, 10 and 10 ms.
     notes = tuple((at, at, 'A') for at in (0, 1, 1.1, 1.15))
-    limits = (0.03, 0.02, 0.01, 0.01)
+    limits = (0.2, 0.02, 0.01, 0.01)
     seeds = [play.randomize(notes, seed) for seed in range(200)]
     for i, limit in enumerate(limits):
         moves = [moved[i][0] - notes[i][0] for moved in seeds]
@@ -343,14 +343,9 @@ def test_random_moves_are_small_and_differ_by_seed():
     assert play.randomize(notes, 7) == seeds[7]
 
 
-@pytest.mark.parametrize('speed', [0.5, 2])
-def test_random_moves_keep_their_limit_at_any_speed(speed: float):
-    # A fifth of the gap of 1 s allows more than 30 ms at both speeds.
-    notes = tuple((at, at, 'A') for at in range(5000))
-    moved = play.randomize(notes, 1, speed)
-    moves = [(press - at) / speed for at, (press, _, _) in enumerate(moved)]
-    assert 0.027 < max(moves) <= 0.03 + 1e-9
-    assert -0.03 - 1e-9 <= min(moves) < -0.027
+def test_song_of_a_single_moment_does_not_move():
+    chord = ((1, 2, 'A'), (1, 1, 'S'))
+    assert play.randomize(chord, 1) == chord
 
 
 def test_random_moves_are_independent():
@@ -424,21 +419,6 @@ def test_printed_seed_repeats_the_performance_from_any_start(
     assert later == first[1:]
     check(plain, ((0, 'A'), (1, 'S'), (2, 'D')))
     assert first != plain
-
-
-@pytest.mark.usefixtures('toggles')
-def test_random_moves_follow_the_speed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    played: list[tuple[play.Note, ...]] = []
-
-    def record(notes: tuple[play.Note, ...], *_: object) -> bool:
-        played.append(notes)
-        return False
-
-    monkeypatch.setattr(play, 'play', record)
-    play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5')
-    play_chart(monkeypatch, tmp_path / 'song.md', '-s', '0.5', '-r', '1')
-    plain, varied = played
-    assert varied == play.randomize(plain, 1, 0.5)
 
 
 def test_random_is_rejected_when_stepping(
