@@ -1,4 +1,4 @@
-'''Play a key chart on the Windsong Lyre by sending key presses to the focused window.'''
+'''Play a key chart in Genshin Impact by sending key presses to the focused window.'''
 
 import argparse
 import bisect

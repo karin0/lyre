@@ -1050,7 +1050,7 @@ def main() -> None:
     instruments.add_argument(
         '--ukulele',
         choices=UKULELES,
-        help='play on the ukulele, C4 to B5, with the accompaniment on its chord keys or as notes',
+        help='play on the ukulele, C4 to B5, with or without strums on its chord keys',
     )
     parser.add_argument(
         '--octaves',
