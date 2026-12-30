@@ -36,7 +36,7 @@ POLL = 0.02
 # The furthest that --random moves a moment, as a share of the shorter gap beside it. A share under
 # 0.5 keeps the order of the notes. The game reads keys once a frame, which hides a move much
 # shorter than the 1/60 s of a frame.
-RANDOM_SHARE = 0.2
+RANDOM_SHARE = 0.15
 TRIGGERS = frozenset(('k', ',', 'space'))
 QUIT = '`'
 VK_SCROLL = 0x91
