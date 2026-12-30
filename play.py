@@ -29,7 +29,6 @@ HEADER = re.compile(r'([\d.]+) BPM, (\d+)/(\d+)(?:, (\d+) ticks per beat)?')
 TIMESTAMP = re.compile(r'(?:(\d{1,3}):)?(\d{1,5}(?:\.\d+)?)')
 BAR_POSITION = re.compile(r'b(\d{1,5})(?::(\d{1,3})(?::(\d{1,5}))?)?')
 TOKEN = re.compile(r'<([\d.]+)>|\(([A-Za-z]+)\)|([A-Za-z ])')
-START_DELAY = 1  # Time to switch to the game window.
 # The game reads keys once a frame and drops a press that follows a release of the same key
 # in one frame. Two frames at the lowest frame rate of 30 fps cover the jitter of a frame.
 REPRESS_GAP = 2 / 30
@@ -50,6 +49,7 @@ QUIT = '`'
 VK_SCROLL = 0x91
 SCROLL_SCAN = 0x46
 KEYEVENTF_KEYUP = 0x2
+TOGGLE_TIMEOUT = 1  # The longest wait in seconds for Windows to handle a toggle of Scroll Lock.
 
 
 @dataclass(frozen=True)
@@ -262,11 +262,27 @@ def scroll_lock() -> bool:
     return bool(ctypes.windll.user32.GetKeyState(VK_SCROLL) & 1)
 
 
+def scroll_lock_held() -> bool:
+    return bool(ctypes.windll.user32.GetAsyncKeyState(VK_SCROLL) & 0x8000)
+
+
 def toggle_scroll_lock() -> None:
     # keyboard.send('scroll lock') sends the extended scan code 0xE046 first, which is Ctrl+Break.
     user32 = ctypes.windll.user32
     user32.keybd_event(VK_SCROLL, SCROLL_SCAN, 0, 0)
     user32.keybd_event(VK_SCROLL, SCROLL_SCAN, KEYEVENTF_KEYUP, 0)
+
+
+def turn_off_scroll_lock() -> None:
+    '''Turn Scroll Lock off, or leave it on while its key is down, as the player just pressed it.
+
+    Windows takes a toggle sent while the key is down for a key repeat, which changes nothing.
+    '''
+    if scroll_lock() and not scroll_lock_held():
+        toggle_scroll_lock()
+        deadline = time.monotonic() + TOGGLE_TIMEOUT
+        while scroll_lock() and time.monotonic() < deadline:
+            time.sleep(POLL)
 
 
 def minutes(seconds: float) -> str:
@@ -303,32 +319,34 @@ def play(
     start: float = 0,
     speed: float = 1,
 ) -> bool:
-    '''Send the notes on a clock that runs while `playing` holds, from START_DELAY before `start`,
-    or before the first press where --random moved it ahead of `start`.
+    '''Send the notes on a clock that runs while `playing` holds, from `start`, or from the first
+    press where --random moved it ahead of `start`.
 
     A pause releases the held keys, and they stay up after it. `show` gets the position
     whenever its second changes. It and `start` are times in the song at its own tempo, while the
-    clock and START_DELAY count the seconds of playing at `speed`.
+    clock counts the seconds of playing at `speed`.
     '''
-    clock = min(start, *(press for press, _, _ in notes)) / speed - START_DELAY
+    clock = min(start, *(press for press, _, _ in notes)) / speed
     last = time.monotonic()
+    running = False
     shown = -1
 
     def wait(at: float, down: set[int]) -> bool:
-        nonlocal clock, last, shown
+        nonlocal clock, last, running, shown
         while True:
             now = time.monotonic()
-            if playing():
+            if running:
                 clock += now - last
-            else:
-                release(down)
             last = now
-            if clock >= at:
+            running = playing()
+            if not running:
+                release(down)
+            if running and clock >= at:
                 return True
             if (position := int(max(start, clock * speed))) != shown:
                 show(position)
                 shown = position
-            time.sleep(min(at - clock, POLL))
+            time.sleep(min(at - clock, POLL) if running else POLL)
 
     return perform(tuple((down / speed, up / speed, key) for down, up, key in notes), wait)
 
@@ -416,6 +434,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.step and args.seed is not None:
         parser.error('--random does not apply to --step, whose timing is that of your presses')
+    if not args.step:
+        # A press during the rest of the startup counts, so an earlier song's lock goes off first.
+        turn_off_scroll_lock()
     path: Path = args.chart
     chart = parse_chart(path.read_text(encoding='utf-8'))
     start: float | BarPosition = args.start
@@ -441,8 +462,7 @@ def main() -> None:
             finished = step(notes, show, start)
         else:
             finished = play(notes, scroll_lock, show, start, args.speed)
-            if scroll_lock():
-                toggle_scroll_lock()
+            turn_off_scroll_lock()
         if finished:
             show(length)
 

@@ -154,60 +154,7 @@ def test_perform_resolves_every_key_before_the_first_wait(monkeypatch: pytest.Mo
     assert seen == [['a', 'q']]
 
 
-def test_play_clock_stops_while_paused_and_the_pause_releases_held_keys(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    now = 0.0
-    sent: list[tuple[float, str, bool]] = []
-
-    def sleep(seconds: float) -> None:
-        nonlocal now
-        now += seconds
-
-    def press(key: str) -> None:
-        sent.append((now, key, True))
-
-    def release(key: str) -> None:
-        sent.append((now, key, False))
-
-    monkeypatch.setattr(play.time, 'monotonic', lambda: now)
-    monkeypatch.setattr(play.time, 'sleep', sleep)
-    monkeypatch.setattr(play.keyboard, 'press', press)
-    monkeypatch.setattr(play.keyboard, 'release', release)
-    # Paused from 1.5 s to 3.5 s, so the note at 1 s of play time sounds at 4 s, and Q held
-    # until 2 s of play time goes up at the pause.
-    play.play(((0, 2, 'Q'), (1, 1, 'A')), lambda: not 1.5 <= now < 3.5, ignore)
-    assert [(k, down) for _, k, down in sent] == [
-        ('q', True),
-        ('q', False),
-        ('a', True),
-        ('a', False),
-    ]
-    assert [t for t, _, _ in sent] == pytest.approx([play.START_DELAY, 1.5, 4, 4], abs=play.POLL)
-
-
-def test_song_played_to_its_end_turns_scroll_lock_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    chart = tmp_path / 'song.md'
-    chart.write_text('120 BPM, 4/4, transposed +0 semitones.\n```\nA/\n```\n', encoding='utf-8')
-    now = 0.0
-    toggled: list[float] = []
-
-    def sleep(seconds: float) -> None:
-        nonlocal now
-        now += seconds
-
-    monkeypatch.setattr('sys.argv', ['play.py', str(chart)])
-    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
-    monkeypatch.setattr(play.time, 'monotonic', lambda: now)
-    monkeypatch.setattr(play.time, 'sleep', sleep)
-    monkeypatch.setattr(play.keyboard, 'press', ignore)
-    monkeypatch.setattr(play.keyboard, 'release', ignore)
-    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: toggled.append(now))
-    play.main()
-    assert toggled == [pytest.approx(play.START_DELAY)]
-
+TURNED_ON = 3
 
 type Sent = list[tuple[float, str, bool]]
 type Event = tuple[Literal['down', 'up'], int, str]
@@ -221,7 +168,9 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
 
     def sleep(seconds: float) -> None:
         nonlocal now
-        now += seconds
+        if seconds:
+            # Rounding would stop the clock for a sleep far shorter than the time so far.
+            now = max(now + seconds, math.nextafter(now, math.inf))
 
     def press(key: str) -> None:
         keys.append((now, key, True))
@@ -236,28 +185,111 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
     return keys
 
 
-def test_speed_and_start_scale_the_notes_but_not_the_delay(sent: Sent):
-    # At double speed from 2 s, the note at 3 s sounds half a second after the delay.
+def test_play_clock_stops_while_paused_and_the_pause_releases_held_keys(sent: Sent):
+    def playing() -> bool:
+        return not 0.5 <= play.time.monotonic() < 2.5
+
+    # Paused from 0.5 s to 2.5 s, so the note at 1 s of play time sounds at 3 s, and Q held
+    # until 2 s of play time goes up at the pause.
+    play.play(((0, 2, 'Q'), (1, 1, 'A')), playing, ignore)
+    assert [(k, down) for _, k, down in sent] == [
+        ('q', True),
+        ('q', False),
+        ('a', True),
+        ('a', False),
+    ]
+    assert [t for t, _, _ in sent] == pytest.approx([0, 0.5, 3, 3], abs=play.POLL)
+
+
+@pytest.fixture
+def toggles(monkeypatch: pytest.MonkeyPatch, sent: Sent) -> list[float]:
+    '''The times at which play.py toggles Scroll Lock.
+
+    It is on at launch, reads as on for a while after the first toggle, and the player turns it on
+    again at TURNED_ON.
+    '''
+    assert not sent
+    times: list[float] = []
+
+    def scroll_lock() -> bool:
+        now = play.time.monotonic()
+        return len(times) < 2 if now >= TURNED_ON else not times or now < times[0] + 0.1
+
+    monkeypatch.setattr(play, 'scroll_lock', scroll_lock)
+    monkeypatch.setattr(play, 'scroll_lock_held', lambda: False)
+    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: times.append(play.time.monotonic()))
+    return times
+
+
+def test_song_waits_for_scroll_lock_to_be_turned_on_and_turns_it_off_at_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent, toggles: list[float]
+):
+    play_chart(monkeypatch, tmp_path / 'song.md')
+    pressed = [at for at, _, down in sent if down]
+    assert pressed == pytest.approx([TURNED_ON, TURNED_ON + 1, TURNED_ON + 2], abs=play.POLL)
+    assert toggles == pytest.approx([0, TURNED_ON + 2], abs=play.POLL)
+
+
+def test_scroll_lock_pressed_during_the_launch_starts_the_song(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent
+):
+    # The key is down for the first 0.1 s, and a toggle meanwhile changes nothing.
+    on = True
+
+    def held() -> bool:
+        return play.time.monotonic() < 0.1
+
+    def toggle() -> None:
+        nonlocal on
+        if not held():
+            on = not on
+
+    monkeypatch.setattr(play, 'scroll_lock', lambda: on)
+    monkeypatch.setattr(play, 'scroll_lock_held', held)
+    monkeypatch.setattr(play, 'toggle_scroll_lock', toggle)
+    play_chart(monkeypatch, tmp_path / 'song.md')
+    assert [at for at, _, down in sent if down] == pytest.approx([0, 1, 2], abs=play.POLL)
+    assert not on
+
+
+@pytest.mark.usefixtures('sent')
+def test_dropped_toggle_does_not_hang(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
+    monkeypatch.setattr(play, 'scroll_lock_held', lambda: False)
+    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
+    play.turn_off_scroll_lock()
+    assert play.time.monotonic() == pytest.approx(play.TOGGLE_TIMEOUT, abs=play.POLL)
+
+
+def test_time_before_the_first_wait_does_not_count(monkeypatch: pytest.MonkeyPatch, sent: Sent):
+    def resolve(key: str) -> tuple[str]:
+        play.time.sleep(0.2)
+        return (key,)
+
+    monkeypatch.setattr(play.keyboard, 'key_to_scan_codes', resolve)
+    play.play(((0, 0, 'A'), (0.1, 0.1, 'S')), lambda: True, ignore)
+    first, second = (at for at, _, down in sent if down)
+    assert second - first == pytest.approx(0.1)
+
+
+def test_speed_and_start_scale_the_notes(sent: Sent):
+    # At double speed from 2 s, the note at 3 s sounds half a second after the start.
     play.play(((2, 2, 'A'), (3, 5, 'S')), lambda: True, ignore, start=2, speed=2)
-    delay = play.START_DELAY
     assert [(key, down) for _, key, down in sent] == [
         ('a', True),
         ('a', False),
         ('s', True),
         ('s', False),
     ]
-    assert [t for t, _, _ in sent] == pytest.approx(
-        [delay, delay, delay + 0.5, delay + 1.5], abs=play.POLL
-    )
+    assert [t for t, _, _ in sent] == pytest.approx([0, 0, 0.5, 1.5], abs=play.POLL)
 
 
-def test_notes_moved_ahead_of_the_start_keep_the_delay(sent: Sent):
-    # Without a longer wait, 0.5 s of the song at a quarter of the speed would use up the delay.
+def test_notes_moved_ahead_of_the_start_keep_their_distance(sent: Sent):
     shown: list[float] = []
     notes = ((1.5, 1.5, 'A'), (2, 2, 'S'))
     play.play(notes, lambda: True, shown.append, start=2, speed=0.25)
     pressed = [at for at, _, down in sent if down]
-    assert pressed == pytest.approx([play.START_DELAY, play.START_DELAY + 2], abs=play.POLL)
+    assert pressed == pytest.approx([0, 2], abs=play.POLL)
     assert set(shown) == {2}
 
 
@@ -375,8 +407,6 @@ def test_random_moves_keep_chords_and_legato_together():
 def play_chart(monkeypatch: pytest.MonkeyPatch, chart: Path, *options: str) -> None:
     chart.write_text('60 BPM, 4/4, transposed +0 semitones.\n```\nA/S/D/\n```\n', encoding='utf-8')
     monkeypatch.setattr('sys.argv', ['play.py', str(chart), *options])
-    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
-    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
     play.main()
 
 
@@ -389,7 +419,7 @@ def test_interrupt_ends_with_one_line(monkeypatch: pytest.MonkeyPatch):
         runpy.run_path(play.__file__, run_name='__main__')
 
 
-@pytest.mark.usefixtures('sent')
+@pytest.mark.usefixtures('toggles')
 def test_finished_song_shows_its_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
@@ -397,6 +427,7 @@ def test_finished_song_shows_its_end(
     assert capsys.readouterr().out == '\r0:00 / 0:02\r0:01 / 0:02\r0:02 / 0:02\n'
 
 
+@pytest.mark.usefixtures('toggles')
 def test_printed_seed_repeats_the_performance_from_any_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
@@ -420,6 +451,7 @@ def test_printed_seed_repeats_the_performance_from_any_start(
     assert first != plain
 
 
+@pytest.mark.usefixtures('toggles')
 def test_random_varies_both_the_tempo_and_the_notes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -549,20 +581,20 @@ def start_at(monkeypatch: pytest.MonkeyPatch, chart: Path, start: str) -> None:
     text = f'100 BPM, 4/4, transposed +0 semitones.\n```\n{keys}\n```\n'
     chart.write_text(text, encoding='utf-8')
     monkeypatch.setattr('sys.argv', ['play.py', str(chart), '--from', start])
-    monkeypatch.setattr(play, 'scroll_lock', lambda: True)
-    monkeypatch.setattr(play, 'toggle_scroll_lock', lambda: None)
     play.main()
 
 
+@pytest.mark.usefixtures('toggles')
 @pytest.mark.parametrize('start', ['0:03', 'b2:2'])
 def test_start_keeps_the_note_on_it_and_drops_the_earlier_ones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: Sent, start: str
 ):
     start_at(monkeypatch, tmp_path / 'song.md', start)
     assert [key for _, key, down in sent if down] == ['s', 'd']
-    assert sent[0][0] == pytest.approx(play.START_DELAY, abs=play.POLL)
+    assert sent[0][0] == pytest.approx(TURNED_ON, abs=play.POLL)
 
 
+@pytest.mark.usefixtures('toggles')
 @pytest.mark.parametrize(
     ('start', 'message'),
     [
