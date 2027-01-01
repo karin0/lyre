@@ -332,9 +332,9 @@ def test_blocked_console_does_not_hold_up_the_player(monkeypatch: pytest.MonkeyP
 
 
 def test_random_moves_follow_the_gaps_and_differ_by_seed():
-    # Gaps of 1 s, 0.1 s and 0.05 s, so the notes may move by 150, 15, 7.5 and 7.5 ms.
+    # Gaps of 1 s, 0.1 s and 0.05 s, so the notes may move by 100, 10, 5 and 5 ms.
     notes = tuple((at, at, 'A') for at in (0, 1, 1.1, 1.15))
-    limits = (0.15, 0.015, 0.0075, 0.0075)
+    limits = (0.1, 0.01, 0.005, 0.005)
     seeds = [play.randomize(notes, seed) for seed in range(200)]
     for i, limit in enumerate(limits):
         moves = [moved[i][0] - notes[i][0] for moved in seeds]
